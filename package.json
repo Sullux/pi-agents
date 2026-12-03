@@ -6,12 +6,28 @@
     "page": "./bin/page"
   },
   "main": "src/index.js",
+  "files": [
+    "bin/",
+    "src/",
+    "pi/",
+    ".agents/skills/coordinate/",
+    "ARCHITECTURE.md"
+  ],
   "devDependencies": {
     "prettier": "3.9.6"
   },
   "scripts": {
+    "deploy": "./deploy.sh",
     "test": "node --test 'test/**/*.test.js'"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sullux/pi-agents.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Sullux/pi-agents/issues"
+  },
+  "homepage": "https://github.com/Sullux/pi-agents#readme",
   "keywords": [
     "pi",
     "agent",
@@ -19,6 +35,13 @@
     "swarm",
     "coordination"
   ],
-  "author": "Charles Sullivan",
-  "license": "MIT"
+  "author": "Charles Sullivan <charles@sullux.com>",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
 }
