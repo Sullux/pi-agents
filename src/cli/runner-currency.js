@@ -18,7 +18,7 @@ const { join } = require('node:path')
 // a lie - neither is a measurement.
 const defaultRoot = join(__dirname, '..', '..')
 const ANNOTATOR_PATH = 'src/runner/code-currency.js'
-const VERBS = ['start', 'run']
+const VERBS = ['start', 'run', 'loop']
 
 const short = (sha = '') => sha.slice(0, 7)
 

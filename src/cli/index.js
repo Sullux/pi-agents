@@ -5,7 +5,8 @@ const { ConfigLoader } = require('../config')
 const { WorkspaceManager } = require('../workspace')
 const { GitHubClient } = require('../github')
 const { CoordService } = require('../coord')
-const { Runner, SessionTracker } = require('../runner')
+const { SessionTracker } = require('../runner')
+const { ContextManager } = require('../context')
 const { CodeCurrency } = require('../runner/code-currency')
 const { pad } = require('../coord/formatters')
 const {
@@ -18,6 +19,10 @@ const { RuntimeIdentity } = require('../runtime-identity')
 const { RunnerCurrency } = require('./runner-currency')
 const { classifyLiveness } = require('../runner/liveness')
 const { restartGuidance } = require('./restart-guidance')
+const { handleContextCommand } = require('./context')
+const { handleControlCommand } = require('./control')
+const { handleStartCommand } = require('./start')
+const { handleLoopCommand } = require('./loop')
 
 // #154: the mutating verbs' help lines used to hand-copy the USAGE signatures, and one
 // had already drifted (`release` printed `[--reason]` with no placeholder while errors
@@ -54,9 +59,23 @@ Global Flags:
   -p, --profile <name>               Target a specific profile (default: active profile)
 
 Session Commands:
-  start <agent> <project>            Start single autonomous agent session in this terminal
+  start <agent> [--context <name>]   Start persistent interactive agent session
   stop <agent> [--kill]              Stop an active agent session
   status [project]                   Display active agent sessions
+
+Control Commands:
+  steer <agent> "<msg>"              Steer active turn mid-flight (--await, --context, --json)
+  follow <agent> "<msg>"             Queue sequential follow-up turn (--await, --context, --json)
+  interrupt <agent> ["<msg>"]        Abort active turn & preempt (--cancel, --await, --context, --json)
+
+Context Commands:
+  context list <agent>               List named contexts for an agent
+  context create <agent> "<name>"    Create named context (--cwd <path>)
+  context use <agent> "<name>"       Activate (or live-switch to) a named context
+  context rename <agent> <old> <new> Rename a context
+
+Loop Commands:
+  loop gh <agent> <project-or-repo>  Run GitHub collaboration loop driving an active agent
 
 Profile Commands:
   profiles list                      List all registered profiles (* marks active)
@@ -118,6 +137,12 @@ const Cli = ({
   // #167 box 5: same injected shape - resolves the invoked binary and spawns git, so a test
   // hands it a fake and pins the rendered identity rather than re-deriving it at the call site.
   runtimeIdentity = RuntimeIdentity(),
+  contextManager: customContextManager,
+  controlClientFactory,
+  startImpl,
+  ghLoopFactory,
+  githubFactory,
+  dispatchFactory,
   stdout = console.log,
   stderr = console.error,
 } = {}) => {
@@ -132,6 +157,8 @@ const Cli = ({
     const loader = customLoader || ConfigLoader({ flags })
     const tracker =
       customTracker || SessionTracker({ agentsRoot: loader.agentsRoot })
+    const contextManager =
+      customContextManager || ContextManager({ agentsRoot: loader.agentsRoot })
 
     if (command === 'use') {
       const name = positionals[0]
@@ -350,98 +377,63 @@ const Cli = ({
       return 0
     }
 
-    if (command === 'start' || command === 'run') {
-      const [agent, project] = positionals
-      if (!agent || !project) {
-        stderr(`Usage: page ${command} <agent> <project> [--steering <msg>]`)
-        return 1
-      }
-
-      const projConfig = loader.project.load(project)
-      if (!projConfig) {
-        stderr(
-          `Error: Project '${project}' is not registered. Run 'page projects add <repo> --alias ${project}' first.`,
-        )
-        return 1
-      }
-
-      const sys = loader.getSystemConfig()
-      let ag = loader.agent.load(agent)
-      if (!ag) {
-        stdout(`[page] Agent '${agent}' not found in profile. Registering...`)
-        loader.agent.save(agent, {
-          model: flags.model || sys.defaultModel,
-          thinking: flags.thinking || sys.defaultThinking,
-          env: {},
-        })
-        ag = loader.agent.load(agent) || {}
-      }
-
-      const workspace = WorkspaceManager({
-        fs: require('node:fs'),
+    if (command === 'context' || command === 'contexts') {
+      return handleContextCommand({
+        positionals,
+        flags,
+        contextManager,
         agentsRoot: loader.agentsRoot,
+        clientFactory: controlClientFactory,
+        stdout,
+        stderr,
       })
+    }
 
-      if (!workspace.exists(agent, project)) {
-        const target = workspace.getWorkspacePath(agent, project)
-        stdout(`[page] Project workspace not found at ${target}.`)
-        stdout(`[page] Cloning ${projConfig.repo}...`)
-        workspace.clone(agent, project, projConfig.repo)
-      }
+    if (
+      command === 'steer' ||
+      command === 'follow' ||
+      command === 'interrupt'
+    ) {
+      return handleControlCommand({
+        command,
+        positionals,
+        flags,
+        contextManager,
+        agentsRoot: loader.agentsRoot,
+        clientFactory: controlClientFactory,
+        stdout,
+        stderr,
+      })
+    }
 
-      const env = loader.resolveInstanceEnv(agent, project)
-      if (sys.compaction?.defaultPercent && !env.COMPACT_PERCENT) {
-        env.COMPACT_PERCENT = String(sys.compaction.defaultPercent)
-      }
-      if (sys.compaction?.modelOverrides && !env.COMPACT_MODEL_OVERRIDES) {
-        env.COMPACT_MODEL_OVERRIDES = JSON.stringify(
-          sys.compaction.modelOverrides,
-        )
-      }
-      if (ag.compactPercent && !env.COMPACT_PERCENT) {
-        env.COMPACT_PERCENT = String(ag.compactPercent)
-      }
-      if (ag.compactTokens && !env.COMPACT_TOKENS) {
-        env.COMPACT_TOKENS = String(ag.compactTokens)
-      }
-      if (flags['compact-percent']) {
-        env.COMPACT_PERCENT = String(flags['compact-percent'])
-      }
-      if (flags['compact-tokens']) {
-        env.COMPACT_TOKENS = String(flags['compact-tokens'])
-      }
+    if (command === 'start') {
+      return handleStartCommand({
+        positionals,
+        flags,
+        loader,
+        contextManager,
+        tracker,
+        startImpl,
+        stdout,
+        stderr,
+      })
+    }
 
-      const targetPath = workspace.getWorkspacePath(agent, project)
-      const github = GitHubClient({ cwd: targetPath })
-
-      stdout(`[page] Starting agent '${agent}' on project '${project}'...`)
-      stdout(`[page] Working directory: ${targetPath}`)
-
-      // #122: passed to the loop rather than printed here. At boot `loadedSha` equals the tree by
-      // construction, so a startup line would fire only in a microsecond race and nothing could pin
-      // it - the case that matters is the daemon that has been alive an hour before its first spawn
-      // (measured: 2h13m old, 8 commits behind), and that is a per-cycle reading.
-      const runner = Runner({
+    if (command === 'loop') {
+      return handleLoopCommand({
+        positionals,
+        flags,
+        loader,
+        contextManager,
+        tracker,
         codeCurrency,
-        // #133: same injected instance the `page runners` verb uses (constructed once above, with the
-        // real seams) - threaded to the advice composer so provenance rides the report, not a prompt.
         runnerCurrency,
-        github,
-        agent,
-        project,
-        targetPath,
-        steering: flags.steering || '',
-        model: flags.model || ag.model || sys.defaultModel,
-        thinking: flags.thinking || ag.thinking || sys.defaultThinking,
-        env,
-        sessionTracker: tracker,
+        ghLoopFactory,
+        githubFactory,
+        dispatchFactory,
+        stdout,
+        stderr,
       })
-
-      const maxCycles = flags['max-cycles']
-        ? Number(flags['max-cycles'])
-        : Infinity
-      const result = await runner.runLoop({ maxCycles })
-      return result.stopped ? 0 : 1
     }
 
     if (command === 'update') {

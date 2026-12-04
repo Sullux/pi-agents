@@ -19,7 +19,14 @@ const parseArgs = (argv = []) => {
   // message into flags.force and left `positionals` empty, so the **DONE** comment went out
   // header-only and the attestation the message exists to carry was silently dropped.
   // Only flags proven valueless at every call site belong here - the rest keep today's shape.
-  const valueless = new Set(['force', 'kill'])
+  const valueless = new Set([
+    'force',
+    'kill',
+    'await',
+    'json',
+    'cancel',
+    'clear-queue',
+  ])
 
   let i = 0
   while (i < args.length) {
