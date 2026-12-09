@@ -2,6 +2,8 @@ extends: unattended
 skills:
   - memory
   - timer
+extensions:
+  - memory-bridge
 instructions:
   - Use the memory skill to record durable user preferences, decisions, and context facts so they persist across compactions.
   - Use the timer skill instead of background shell sleep commands for deferred reminders or scheduled checks.

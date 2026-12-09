@@ -397,6 +397,7 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
     query = '',
     {
       context,
+      preferContext,
       kind,
       tag,
       tags = [],
@@ -515,6 +516,7 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
           rawBm25,
           nowMs,
           mode,
+          preferContext,
         })
         const excerpt = extractSnippet(item.content, query, {
           maxChars: snippetChars,

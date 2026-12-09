@@ -51,6 +51,7 @@ const scoreMemory = (
     rawBm25 = null,
     nowMs = Date.now(),
     mode = 'explicit',
+    preferContext = '',
     halfLifeDays = 14,
   } = {},
 ) => {
@@ -61,12 +62,21 @@ const scoreMemory = (
     mode === 'implicit' ? IMPLICIT_KIND_WEIGHTS : EXPLICIT_KIND_WEIGHTS
   const kindWeight = weights[row.kind] ?? 1.0
   const confidence = Math.min(1.5, Math.max(0.2, Number(row.confidence ?? 1.0)))
+  const contextAffinity = !preferContext
+    ? 1.0
+    : row.context === preferContext
+      ? 1.15
+      : !row.context
+        ? 1.0
+        : 0.82
 
   const base = hasQuery
     ? match * 0.58 + recency * 0.22 + repetition * 0.2
     : recency * 0.65 + repetition * 0.35
 
-  const total = Number((base * kindWeight * confidence).toFixed(4))
+  const total = Number(
+    (base * kindWeight * confidence * contextAffinity).toFixed(4),
+  )
 
   return {
     total,
@@ -76,6 +86,7 @@ const scoreMemory = (
       repetition: Number(repetition.toFixed(4)),
       kindWeight,
       confidence,
+      contextAffinity,
     },
   }
 }

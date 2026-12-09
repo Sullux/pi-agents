@@ -5,6 +5,7 @@ const {
   shouldTriggerCompaction,
   isMidRunToolTurn,
   buildCompactionSummaryPrompt,
+  parseDurableMemories,
 } = require('../../src/runtime/compactionPolicy')
 
 describe('compactionPolicy (225K default, maxContextTokens, mid-run detection)', () => {
@@ -75,7 +76,36 @@ describe('compactionPolicy (225K default, maxContextTokens, mid-run detection)',
       ],
     })
     assert.ok(prompt.includes('## Active Context & State'))
+    assert.ok(prompt.includes('## Durable Memories'))
     assert.ok(prompt.includes('Active claim #42'))
     assert.equal(prompt.match(/Exact file paths, symbol names/g).length, 1)
+  })
+
+  it('parses structured durable memories from compaction summaries', () => {
+    const summary = `## Next Steps
+1. Ship M2
+
+## Durable Memories
+- [preference] (key: style.prettier; tags: prettier, formatting, style): Use 80 printWidth with no semicolons
+- [pitfall] (tags: git, worktree): Never run git add -A in multi-agent checkouts
+- [fact] [None]
+
+## Trailing Section
+- [decision] Should not be parsed after Durable Memories closes`
+
+    const parsed = parseDurableMemories(summary)
+    assert.equal(parsed.length, 2)
+    assert.deepEqual(parsed[0], {
+      kind: 'preference',
+      key: 'style.prettier',
+      tags: ['prettier', 'formatting', 'style'],
+      content: 'Use 80 printWidth with no semicolons',
+    })
+    assert.deepEqual(parsed[1], {
+      kind: 'pitfall',
+      key: null,
+      tags: ['git', 'worktree'],
+      content: 'Never run git add -A in multi-agent checkouts',
+    })
   })
 })

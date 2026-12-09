@@ -187,11 +187,68 @@ Use this format:
 ## Next Steps
 1. [Next actions]
 
+## Durable Memories
+- [fact|preference|decision|pitfall] (key: optional.slug; tags: keyword1, keyword2, synonym3): [Concise standalone takeaway worth remembering after compaction, or omit if none]
+
 ${previousContext}
 
 <conversation>
 ${conversationText}
 </conversation>`
+}
+
+const DURABLE_MEMORY_RE =
+  /^[-*]\s*\[(fact|preference|decision|pitfall)\]\s*(?:\(([^)]*)\))?\s*:?\s*(.+)$/i
+
+const parseDurableMemories = (summaryText = '') => {
+  const lines = String(summaryText || '').split(/\r?\n/)
+  let inSection = false
+  const results = []
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim()
+    if (/^#{2,3}\s+Durable Memories\b/i.test(trimmed)) {
+      inSection = true
+      continue
+    }
+    if (inSection && /^#{1,3}\s+/.test(trimmed)) {
+      break
+    }
+    if (!inSection || !trimmed) continue
+
+    const match = trimmed.match(DURABLE_MEMORY_RE)
+    if (!match) continue
+
+    const kind = match[1].toLowerCase()
+    const meta = match[2] || ''
+    const content = match[3].trim()
+    if (!content || /^\[.*\]$/.test(content) || /^none\.?$/i.test(content)) {
+      continue
+    }
+
+    let key = null
+    let tags = []
+    if (meta) {
+      const keyMatch = meta.match(/\bkey\s*:\s*([^;]+)/i)
+      if (keyMatch) {
+        const cleanKey = keyMatch[1].trim()
+        if (cleanKey && !/^optional/i.test(cleanKey)) {
+          key = cleanKey
+        }
+      }
+      const tagsMatch = meta.match(/\btags?\s*:\s*([^;]+)/i)
+      if (tagsMatch) {
+        tags = tagsMatch[1]
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+      }
+    }
+
+    results.push({ kind, key, tags, content })
+  }
+
+  return results
 }
 
 module.exports = {
@@ -202,4 +259,5 @@ module.exports = {
   shouldTriggerCompaction,
   isMidRunToolTurn,
   buildCompactionSummaryPrompt,
+  parseDurableMemories,
 }
