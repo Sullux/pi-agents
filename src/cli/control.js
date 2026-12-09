@@ -1,6 +1,6 @@
 const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
-const { ensureTargetContext } = require('../loop/dispatch')
+const { ensureTargetContext } = require('../bridge/ensureContext')
 
 const handleControlCommand = async ({
   command,

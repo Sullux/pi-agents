@@ -1,0 +1,9 @@
+{
+  "name": "@sullux/page-skill-timer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Event-sourced SQLite timers and cron alarms for Pi agents",
+  "dependencies": {
+    "@sullux/event-engine": "^1.0.3"
+  }
+}

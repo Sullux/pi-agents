@@ -1,0 +1,9 @@
+{
+  "name": "@sullux/page-skill-memory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Event-sourced SQLite + FTS5 long-term memory for Pi agents",
+  "dependencies": {
+    "@sullux/event-engine": "^1.0.3"
+  }
+}

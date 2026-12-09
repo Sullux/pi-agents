@@ -7,7 +7,7 @@ const {
   isKindReadFailure,
   GH_MAX_BUFFER,
   NODE_DEFAULT_MAX_BUFFER,
-} = require('../../src/github')
+} = require('../../skills/coordinate/lib/github')
 
 describe('GitHubClient', () => {
   it('resolveRepoFromRemote parses SSH, HTTPS, and git suffix URLs', () => {

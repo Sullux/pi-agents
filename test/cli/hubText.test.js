@@ -5,7 +5,7 @@ const {
   HUB_USAGE,
   ensureStamp,
   stampOfUtc,
-} = require('../../src/cli/hubText')
+} = require('../../skills/coordinate/lib/cli/hubText')
 
 // #3: the argv shapes that used to post nothing (or a fraction) while reporting success.
 // The file reader is injected so these pins need no filesystem and no network.
@@ -223,7 +223,7 @@ describe('coord hub placeholder refusal (#29 guard 1)', () => {
   // the clean-line floor proves that an empty string means "no placeholder" rather than
   // "the extractor answers nothing at all".
   it('findPlaceholder refuses the slot table and posts the prose table (#69)', () => {
-    const { findPlaceholder } = require('../../src/cli/hubText')
+    const { findPlaceholder } = require('../../skills/coordinate/lib/cli/hubText')
     assert.equal(
       findPlaceholder('merged green at 15:26:03Z on main'),
       '',

@@ -17,7 +17,7 @@ const {
   checkScopeCollision,
   statusCell,
   statusOf,
-} = require('../../src/coord/scope')
+} = require('../../skills/coordinate/lib/coord/scope')
 
 const issueWith = (number, commentBodies, labels = []) => ({
   number,
@@ -60,7 +60,7 @@ test('#137 arm 1 PX137review: a label-less timeline that says in-review WARNS an
 
 test('#137 arm 2 PX137board: board cell and gate verdict on one object cannot disagree', () => {
   const held = issueWith(2, ['**CLAIM** | agent: agent-delta'])
-  const { formatBoard } = require('../../src/coord/formatters')
+  const { formatBoard } = require('../../skills/coordinate/lib/coord/formatters')
   const board = formatBoard([held, TARGET], 'charlie', 'Sullux/pi-agents')
   assert.match(
     board,

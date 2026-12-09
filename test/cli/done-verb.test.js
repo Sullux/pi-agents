@@ -1,8 +1,9 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { Cli } = require('../../src/cli')
-const { CoordService } = require('../../src/coord')
-const { USAGE } = require('../../src/coord/issueNumber')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+const { CoordService } = require('../../skills/coordinate/lib/coord')
+const { USAGE } = require('../../skills/coordinate/lib/coord/issueNumber')
 
 // pi-agents#31. `page coord done <issue> [--pr <n>] "<attestation>"` printed
 // `Marked #N done`, exited 0, and posted a HEADER-ONLY **DONE** line: the service has
@@ -98,7 +99,7 @@ describe('page coord done carries its message (#31)', () => {
   // ownership resolver. A characterization arm - green on both sides of the fix by
   // design - whose value is catching a future change to the header shape.
   it('a message-bearing DONE still de-owns the issue in ownerOf', async () => {
-    const { ownerOf } = require('../../src/coord/owner')
+    const { ownerOf } = require('../../skills/coordinate/lib/coord/owner')
     const h = harness()
     assert.equal(await h.run(['21', 'full attestation with a long body']), 0)
     const done = h.posted[0].body

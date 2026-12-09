@@ -165,21 +165,14 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
     assert.deepEqual(err, [])
   })
 
-  it('starts an agent without a project argument and launches gh loop independently', async () => {
+  it('starts an agent without a project argument', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-cli-start-'))
-    const wsDir = path.join(root, 'Alpha', 'pp')
-    fs.mkdirSync(wsDir, { recursive: true })
     let startedOpts = null
-    let loopOpts = null
 
     const cli = Cli({
       configLoader: {
         agentsRoot: root,
         profile: {},
-        project: {
-          load: (alias) =>
-            alias === 'pp' ? { repo: 'Sullux/pitcairn-portal' } : undefined,
-        },
         agent: {
           load: () => ({ model: 'qw/qwen4-max', thinking: 'medium', env: {} }),
           save: () => {},
@@ -194,12 +187,6 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
         startedOpts = opts
         return { code: 0 }
       },
-      githubFactory: () => ({}),
-      dispatchFactory: () => async () => ({}),
-      ghLoopFactory: (opts) => {
-        loopOpts = opts
-        return { run: async () => ({ stopped: true }) }
-      },
       stdout: () => {},
       stderr: () => {},
     })
@@ -207,8 +194,5 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
     assert.equal(await cli.run(['start', 'Alpha']), 0)
     assert.equal(startedOpts.agent, 'Alpha')
     assert.equal(startedOpts.context.name, 'Workspace: default')
-
-    assert.equal(await cli.run(['loop', 'gh', 'Alpha', 'pp']), 0)
-    assert.equal(loopOpts.repo, 'Sullux/pitcairn-portal')
   })
 })

@@ -4,8 +4,7 @@ const {
   RunnerCurrency,
   runnerIndex,
   ANNOTATOR_PATH,
-} = require('../../src/cli/runner-currency')
-const { Cli } = require('../../src/cli')
+} = require('../../skills/coordinate/lib/cli/runner-currency')
 
 // #130: #122's note can only speak from a process that loaded the annotator, so the five runners booted
 // before `1ce79a5` were silent about being stale - including in the session that reported a CLOSED-axis
@@ -218,51 +217,5 @@ describe('runner currency census (#130)', () => {
     assert.ok(runnerIndex(['node', '/x/bin/page', 'start', 'A', 'pp']) >= 0)
     assert.ok(runnerIndex(['node', '/x/bin/page', 'run', 'A', 'pp']) >= 0)
     assert.equal(runnerIndex(['node', '/x/bin/page', 'coord', 'board']), -1)
-  })
-})
-
-describe('runners verb is wired (#130)', () => {
-  const harness = (runnerCurrency) => {
-    const out = []
-    const err = []
-    const cli = Cli({
-      runnerCurrency,
-      github: { repo: 'Sullux/test-repo' },
-      stdout: (l) => out.push(l),
-      stderr: (l) => err.push(l),
-    })
-    return { out, err, run: (argv) => cli.run(argv) }
-  }
-
-  it('the verb travels the seam and prints the census, proving the call site', async () => {
-    const calls = []
-    const fake = {
-      describe: () => {
-        calls.push('describe')
-        return 'RUNNER-CENSUS-TEXT'
-      },
-      census: () => ({ measured: true, runners: [] }),
-    }
-    const h = harness(fake)
-    const code = await h.run(['runners'])
-    assert.deepEqual(calls, ['describe'], 'the seam was never traveled')
-    assert.ok(
-      h.out.includes('RUNNER-CENSUS-TEXT'),
-      `stdout was ${JSON.stringify(h.out)}`,
-    )
-    assert.equal(code, 0)
-  })
-
-  it('an empty census says so instead of printing nothing', async () => {
-    const h = harness({
-      describe: () => '',
-      census: () => ({ measured: true, runners: [] }),
-    })
-    const code = await h.run(['runners'])
-    assert.equal(code, 0)
-    assert.ok(
-      h.out.some((line) => /no live runners|nothing to report/.test(line)),
-      `stdout was ${JSON.stringify(h.out)}`,
-    )
   })
 })

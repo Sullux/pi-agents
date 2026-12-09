@@ -4,9 +4,9 @@ const {
   stampOfMarker,
   MARKER_STAMP_RE,
   parseStamp,
-} = require('../../src/coord/stamp')
-const { malformedStamps } = require('../../src/coord/owner')
-const { formatSync } = require('../../src/coord/formatters')
+} = require('../../skills/coordinate/lib/coord/stamp')
+const { malformedStamps } = require('../../skills/coordinate/lib/coord/owner')
+const { formatSync } = require('../../skills/coordinate/lib/coord/formatters')
 
 // #167: the stamp field is the arbitration record. These arms pin the ONE renderer, the
 // full-token parser, and the loud refusal - the digit-prefix trap is the headline arm.

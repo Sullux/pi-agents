@@ -1,0 +1,11 @@
+extends: unattended
+skills:
+  - memory
+  - timer
+instructions:
+  - Use the memory skill to record durable user preferences, decisions, and context facts so they persist across compactions.
+  - Use the timer skill instead of background shell sleep commands for deferred reminders or scheduled checks.
+compaction:
+  preserve:
+    - Any scheduled or pending timer IDs, due timestamps, and reminder context.
+    - Important user preferences or durable facts that have not yet been written to the memory store.

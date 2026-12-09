@@ -11,7 +11,7 @@ const { join } = require('node:path')
 // cannot be satisfied by an invention: the claim under test is "git's own noise never reaches the
 // reader" and "a detached review worktree at the tip is trusted".
 const ROOT = join(__dirname, '..', '..')
-const MODULE = join(ROOT, 'src/cli/selfcheck.js')
+const MODULE = join(ROOT, 'skills/coordinate/lib/cli/selfcheck.js')
 
 const quiet = { stdio: ['ignore', 'pipe', 'pipe'] }
 

@@ -12,7 +12,7 @@ const assert = require('node:assert/strict')
 // only way it surfaces is an author or auditor counting declared scope and getting a number that
 // includes prose - the exact failure the pitcairn memory line about fencing deferred paths warns
 // about, arriving through the syntax that looks safest to write.
-const { parseScope, filesSectionDiagnosis } = require('../../src/coord/scope')
+const { parseScope, filesSectionDiagnosis } = require('../../skills/coordinate/lib/coord/scope')
 
 // The section must stay OPEN after a dropped note: filtering the token while ending the section
 // would trade an over-declaration for an under-declaration, which is the #26 bug in reverse.

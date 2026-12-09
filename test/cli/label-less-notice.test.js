@@ -1,7 +1,8 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { Cli } = require('../../src/cli')
-const { CoordService } = require('../../src/coord')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // #79, CLI half. The service now returns `{ ok: true, labelNotice }` when a repo has no `status:`
 // labels at all, and this file pins what the OPERATOR hears: the accurate fact rather than a quoted

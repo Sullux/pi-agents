@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test')
 const { strict: assert } = require('node:assert')
-const { completedByOther } = require('../../src/coord/owner')
-const { CoordService } = require('../../src/coord')
+const { completedByOther } = require('../../skills/coordinate/lib/coord/owner')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // #96: `claim` and `done` decided from a timeline that had already moved. Measured live on
 // pitcairn #1212: delta's `**DONE**` at 23:41:05Z, bravo CLAIMED at 23:41:28Z and CLOSED at
@@ -207,7 +207,7 @@ describe('completedByOther (the #96 fence predicate)', () => {
       'reversed order, same stamps: my claim arrived after the completion, so the fence stands - this is the arm that makes the tie-break a rule rather than a coincidence',
     )
     // and the fold agrees in both directions, which is the whole point of the seam
-    const { ownerOf } = require('../../src/coord/owner')
+    const { ownerOf } = require('../../skills/coordinate/lib/coord/owner')
     assert.equal(
       ownerOf({
         comments: [{ body: claimLine('b', tie) }, { body: doneLine('a', tie) }],

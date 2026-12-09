@@ -155,11 +155,17 @@ With `page follow --await` (and `steer`/`interrupt`) and named contexts in place
    - Provision skills/extensions declared by templates (`--skill` / `--extension` flags to Pi) beyond `coordinate`.
    - Add control plane inspection helpers (e.g., queue depth, active context, last assistant response).
 
-### Phase 3: Capability Packs (Skills + CLIs)
+### Phase 3: Capability Packs & Core Decoupling
 
-1. **Timers / Alarms**:
-   - Simple skill + CLI patterns (from lightweight `sleep` + `page steer` to optional persistent/cancellable timers).
-2. **Memory**:
-   - Skill + file/CLI-backed persistent memory in `<agentHome>/memory/` so assistant agents retain long-term facts across compactions and contexts.
-3. **External Messaging & Event Bridges (WhatsApp, Email, Webhooks)**:
-   - Thin external listeners/CLIs enforcing strict sender allowlists that translate trusted incoming events into `page steer --context "<Plugin>: <Instance>"` calls.
+1. **Core Decoupling & Skill Provisioning (`skills/coordinate/`, `page skills`)** _(Done)_:
+   - Extracted `coord`, `github`, and `gh-loop` into self-contained `skills/coordinate/` (zero imports outside the skill; usable standalone via `npx skills` or `page skills install` without `page`).
+   - Removed `page coord`, `page projects`, `page loop`, and `page runners` from `page` core so `page` stays purely an agent runtime and control plane.
+   - Added `page skills list|install|remove` using symlinks (so `page update` updates bundled skills automatically) while remaining open to bring-your-own skills.
+2. **Event-Sourced Timers & Alarms (`skills/timer/`)** _(Done)_:
+   - Backed by `@sullux/event-engine` + `node:sqlite` (`$PAGE_AGENT_HOME/timers/timers.db`), supporting one-shot delays, exact timestamps, recurring intervals, 5-field cron, pause/resume/cancel, missed-wakeup policies, and idempotent `deduplicationId` firing.
+   - Uses an on-demand watcher (`timer watch`) that sleeps until the next deadline, wakes on DB updates, and exits automatically when the active queue is empty.
+3. **Event-Sourced Long-Term Memory (`skills/memory/`)** _(Done)_:
+   - Backed by `@sullux/event-engine` + SQLite FTS5 (`$PAGE_AGENT_HOME/memory/memory.db`), supporting key-based upserts, full-text search, context/kind/tag filtering, Markdown export, and immutable audit history.
+   - Paired with `templates/assistant.yaml` (`extends: unattended`, `skills: [memory, timer]`).
+4. **External Messaging & Event Bridges (WhatsApp, Email, Webhooks)** _(Next)_:
+   - Always-on communication bridges (IMAP/IDLE, WhatsApp, webhooks) paired with `@sullux/event-engine` deduplicated SQLite ledgers + strict sender allowlists, translating trusted inbound events into `page follow <agent> --context "<Plugin>: <Instance>"` calls.

@@ -1,7 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { CoordService } = require('../../src/coord')
-const { formatSync } = require('../../src/coord/formatters')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
+const { formatSync } = require('../../skills/coordinate/lib/coord/formatters')
 
 // #65: the hub READ path resolved independently of the WRITE path. `formatSync` took a
 // `hubNumber = 4` default that `sync()` never overrode and never consulted COORD_HUB, and located

@@ -3,9 +3,9 @@ const assert = require('node:assert/strict')
 const {
   RunnerCurrency,
   adviceProvenanceLine,
-} = require('../../src/cli/runner-currency')
-const { resolveCyclePrompt } = require('../../src/runner')
-const { Runner } = require('../../src/runner')
+} = require('../../skills/coordinate/lib/cli/runner-currency')
+const { resolveCyclePrompt } = require('../../skills/coordinate/lib/loop')
+const { Runner } = require('../../skills/coordinate/lib/loop')
 
 // #133: advice a stale runner emits must name the code that emitted it, in the same breath. These arms
 // pin the self-reading half, the pure sentence, and the REAL composition path - never a re-implement of

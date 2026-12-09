@@ -1,6 +1,6 @@
 const { test, describe } = require('node:test')
 const assert = require('node:assert/strict')
-const { restartGuidance } = require('../../src/cli/restart-guidance')
+const { restartGuidance } = require('../../skills/coordinate/lib/cli/restart-guidance')
 
 // #166 boxes 4/5: the guidance names the pid and the exact two-step, states idle/in-wave, and counts an
 // unchanged advisory. behindOf is injected so the test drives the read-time depth, not a clock.

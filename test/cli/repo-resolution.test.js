@@ -1,7 +1,8 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { Cli } = require('../../src/cli/index.js')
-const { GitHubClient } = require('../../src/github/index.js')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+const { GitHubClient } = require('../../skills/coordinate/lib/github/index.js')
 
 // #23: `Marked #21 done` does not say WHICH #21. Both Sullux repos carry low, overlapping numbers -
 // each has a #21 and a #23 - and GitHubClient resolves the target as --repo -> COORD_REPO -> the cwd's

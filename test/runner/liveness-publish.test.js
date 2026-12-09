@@ -1,8 +1,8 @@
 const { test, describe } = require('node:test')
 const assert = require('node:assert/strict')
-const { SessionTracker } = require('../../src/runner/sessionTracker')
-const { Runner } = require('../../src/runner')
-const { WAVE_STATES } = require('../../src/runner/liveness')
+const { SessionTracker } = require('../../src/runtime/sessionTracker')
+const { Runner } = require('../../skills/coordinate/lib/loop')
+const { WAVE_STATES } = require('../../skills/coordinate/lib/loop/liveness')
 
 // #166 box 3 (writer side): the runner publishes wave states drawn from the shared vocabulary, and the
 // streak counts consecutive byte-identical advisories. The reader derives wedged; the writer never does.

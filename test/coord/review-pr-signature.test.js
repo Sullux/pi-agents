@@ -1,11 +1,12 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { CoordService } = require('../../src/coord')
-const { Cli } = require('../../src/cli')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
 // #89: the join is the point of this file's second half. The matcher lives in the runner, and
 // before this change nothing in the repo compared it to what `review` actually wrote - #88's 7
 // arms all stayed green while the consumer kept answering "unreviewed".
-const { isPrReviewedByAgent } = require('../../src/runner/preflight')
+const { isPrReviewedByAgent } = require('../../skills/coordinate/lib/loop/preflight')
 
 // #87: `review` signed the ISSUE comment and left the PR thread to a hand-run
 // `gh pr comment`, which carries no author signal - every agent on this box pushes as

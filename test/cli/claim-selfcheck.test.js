@@ -25,7 +25,7 @@ const {
 } = require('node:fs')
 const { join } = require('node:path')
 const { tmpdir } = require('node:os')
-const { CoordService } = require('../../src/coord')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 const repoRoot = join(__dirname, '..', '..')
 
@@ -87,7 +87,10 @@ const world = ({ mode = 'echo', rival = '', agent = 'pi/tester' } = {}) => {
       rmSync(join(dir, f))
     return spawnSync(
       process.execPath,
-      [join(repoRoot, 'bin', 'page'), ...args],
+      [
+        join(repoRoot, 'skills', 'coordinate', 'scripts', 'coord.js'),
+        ...(args[0] === 'coord' ? args.slice(1) : args),
+      ],
       {
         cwd: repoRoot,
         encoding: 'utf8',

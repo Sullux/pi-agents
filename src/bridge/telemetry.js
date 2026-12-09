@@ -1,4 +1,14 @@
-const { isIdleMessage } = require('../runner/sessionTurn')
+const IDLE_EXIT_PHRASE_RE =
+  /\b(?:unchanged|no claimable|nothing to claim|nothing claimable|no pending reviews|nothing to review|no actionable|standing by|no work available)\b/i
+
+const IDLE_EXIT_ACTION_RE = /\b(?:exiting|exit|idle|re-engage|wait)\b/i
+
+const isIdleMessage = (text) => {
+  const trimmed = String(text || '').trim()
+  if (!trimmed) return false
+  if (trimmed.toLowerCase() === 'idle') return true
+  return IDLE_EXIT_PHRASE_RE.test(trimmed) && IDLE_EXIT_ACTION_RE.test(trimmed)
+}
 
 const EDIT_TOOLS = new Set(['edit', 'write'])
 

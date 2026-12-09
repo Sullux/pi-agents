@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { CoordService } = require('../../src/coord')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // #53: `hub` resolved its target as `Number(process.env.COORD_HUB || 4)` - a literal issue
 // number with no label lookup and no existence, kind, or state check. Measured symptom: a

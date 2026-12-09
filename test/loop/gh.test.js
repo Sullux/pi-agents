@@ -1,7 +1,10 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { GhLoop } = require('../../src/loop/gh')
-const { ensureTargetContext } = require('../../src/loop/dispatch')
+const { GhLoop } = require('../../skills/coordinate/lib/loop/gh')
+const { ensureTargetContext } = require('../../src/bridge/ensureContext')
+const {
+  createCliDispatch,
+} = require('../../skills/coordinate/lib/loop/dispatch')
 
 describe('GhLoop (extracted external loop)', () => {
   it('drives the agent via dispatchImpl without creating new sessions', async () => {
@@ -146,5 +149,43 @@ describe('ensureTargetContext', () => {
         }),
       /Restart|page start/i,
     )
+  })
+})
+
+describe('createCliDispatch (decoupled coordinate loop dispatch)', () => {
+  it('invokes page follow --await --json with --context and parses telemetry', async () => {
+    const calls = []
+    const dispatch = createCliDispatch({
+      agent: 'Alpha',
+      contextName: 'GitHub: Sullux/pi-agents',
+      execImpl: async (cmd, args) => {
+        calls.push({ cmd, args })
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            aborted: false,
+            assistantText: 'done',
+            hadToolUse: true,
+            hadEdit: true,
+          }),
+          stderr: '',
+        }
+      },
+    })
+
+    const res = await dispatch({ prompt: 'work on #1' })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].cmd, 'page')
+    assert.deepEqual(calls[0].args, [
+      'follow',
+      'Alpha',
+      '--await',
+      '--json',
+      '--context',
+      'GitHub: Sullux/pi-agents',
+      'work on #1',
+    ])
+    assert.equal(res.hadEdit, true)
+    assert.equal(res.assistantText, 'done')
   })
 })

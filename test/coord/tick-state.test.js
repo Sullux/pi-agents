@@ -5,7 +5,7 @@ const {
   doneWhenLines,
   closureShape,
   unattestedNote,
-} = require('../../src/coord/tick-state')
+} = require('../../skills/coordinate/lib/coord/tick-state')
 
 // #94: the guard these pins protect exists because SIX issues closed with every box unticked
 // (pitcairn #1207 0/8, #1201 0/5, #1193 0/4; pi #90, #81, #76 each 0/5), and the read they encode is

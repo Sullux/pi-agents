@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { CoordService } = require('../../src/coord')
-const { CoordTaxonomy } = require('../../src/coord/taxonomy')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
+const { CoordTaxonomy } = require('../../skills/coordinate/lib/coord/taxonomy')
 
 // #79: pi-agents carries only GitHub's nine defaults, so `status:claimed` does not exist here and
 // every verb's label write is a call that cannot succeed. #34 made that failure LOUD and best-effort

@@ -13,9 +13,10 @@
 // shape DOES write, so an empty `posted` array cannot pass vacuously.
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { Cli } = require('../../src/cli')
-const { CoordService } = require('../../src/coord')
-const { USAGE } = require('../../src/coord/issueNumber')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+const { CoordService } = require('../../skills/coordinate/lib/coord')
+const { USAGE } = require('../../skills/coordinate/lib/coord/issueNumber')
 
 const harness = () => {
   const out = []

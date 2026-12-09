@@ -7,7 +7,7 @@ const {
   hasClaimBy,
   unresolvedProtocolLines,
   protocolStatus,
-} = require('../../src/coord/owner')
+} = require('../../skills/coordinate/lib/coord/owner')
 
 // #49: a CLAIM whose identity field does not parse resolved to no owner at all, which freed
 // the issue in the scope gate (`checkScopeCollision` does `if (!owner) continue`) and locked

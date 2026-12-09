@@ -2,9 +2,7 @@ const os = require('node:os')
 const fs = require('node:fs')
 const path = require('node:path')
 const { SystemConfig } = require('./system')
-const { ProjectConfig } = require('./project')
 const { AgentConfig } = require('./agent')
-const { InstanceConfig } = require('./instance')
 const { ProfileManager } = require('./profile')
 const { SettingsResolver } = require('./settings')
 const { setAgentSetting } = require('./mutate')
@@ -37,13 +35,11 @@ const ConfigLoader = ({
     : path.join(homeDir, 'agents')
 
   const sysCfg = system.load()
-  const project = ProjectConfig({ fs: fsImpl, homeDir })
   const agent = AgentConfig({
     fs: fsImpl,
     agentsRoot,
     agentsConfigDir: sysCfg.agentsConfigDir,
   })
-  const instance = InstanceConfig({ fs: fsImpl, agentsRoot })
   const settings = SettingsResolver({
     fs: fsImpl,
     homeDir,
@@ -62,24 +58,17 @@ const ConfigLoader = ({
     return parseEnv(fsImpl.readFileSync(pEnvFile, 'utf8'))
   }
 
-  const resolveInstanceEnv = (agentName, projectAlias, overrideFlags = {}) => {
+  const resolveInstanceEnv = (agentName, _unused, overrideFlags = {}) => {
     const sys = system.load()
     const pEnv = loadProfileEnv()
-    const proj = projectAlias ? project.load(projectAlias) || {} : {}
     const cascaded = agentName
       ? settings.resolveAgentSettings(agentName, overrideFlags).resolved
       : { env: {} }
-    const instEnv = projectAlias
-      ? instance.loadEnv(agentName, projectAlias)
-      : {}
 
     return {
       ...(sys.defaultEnv || {}),
       ...pEnv,
-      ...(proj.defaultEnv || {}),
       ...(cascaded.env || {}),
-      ...instEnv,
-      COORD_AGENT: `agent-${agentName}`,
     }
   }
 
@@ -90,9 +79,7 @@ const ConfigLoader = ({
     activeProfile,
     activeProfileName,
     agentsRoot,
-    project,
     agent,
-    instance,
     settings,
     resolveAgentSettings: (agentName, overrideFlags = flags) =>
       settings.resolveAgentSettings(agentName, overrideFlags),

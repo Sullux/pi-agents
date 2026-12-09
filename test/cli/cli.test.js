@@ -51,16 +51,10 @@ describe('CLI Commands', () => {
     assert.equal(active, 'work')
   })
 
-  it('handles projects add with auto-generated alias', async () => {
-    let saved = {}
+  it('handles env show <agent>', async () => {
     let output = []
     const mockLoader = {
-      project: {
-        save: (alias, data) => {
-          saved[alias] = data
-        },
-      },
-      agent: { list: () => [] },
+      resolveInstanceEnv: (agent) => ({ AGENT_NAME: agent, FOO: 'bar' }),
       agentsRoot: '/mock/agents',
     }
 
@@ -70,18 +64,11 @@ describe('CLI Commands', () => {
       stderr: (msg) => output.push(`ERR: ${msg}`),
     })
 
-    await cli.run([
-      'projects',
-      'add',
-      'Sullux/pitcairn-portal',
-      '--alias',
-      'pp',
-    ])
-    assert.ok(
-      output[0].includes("Registered project 'pp' -> Sullux/pitcairn-portal"),
-    )
-    assert.ok(saved.pp)
-    assert.equal(saved.pp.repo, 'Sullux/pitcairn-portal')
+    const code = await cli.run(['env', 'show', 'Alpha'])
+    assert.equal(code, 0)
+    const parsed = JSON.parse(output[0])
+    assert.equal(parsed.AGENT_NAME, 'Alpha')
+    assert.equal(parsed.FOO, 'bar')
   })
 
   it('handles status and stop commands', async () => {

@@ -2,8 +2,13 @@ const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
-const { CodeCurrency } = require('../../src/runner/code-currency')
-const { Runner, resolveCyclePrompt } = require('../../src/runner')
+const {
+  CodeCurrency,
+} = require('../../skills/coordinate/lib/loop/code-currency')
+const {
+  Runner,
+  resolveCyclePrompt,
+} = require('../../skills/coordinate/lib/loop')
 
 const LOADED = 'a'.repeat(40)
 const TIP = 'b'.repeat(40)
@@ -265,19 +270,27 @@ describe('the runner composes the note into the prompt the session receives', ()
   // The `page start` branch cannot be driven in-process - it builds a real GitHubClient and a real pi
   // session (no injectable seam there), so the call-site wiring gets a source-shape assert. That is
   // strictly weaker than a drive and is stated as such in the PR rather than claimed as coverage.
-  it('src/cli/loop.js hands the measurement to the GhLoop it starts', () => {
+  it('skills/coordinate/scripts/gh-loop.js hands the measurement to the GhLoop it starts', () => {
     const src = readFileSync(
-      join(__dirname, '..', '..', 'src', 'cli', 'loop.js'),
+      join(
+        __dirname,
+        '..',
+        '..',
+        'skills',
+        'coordinate',
+        'scripts',
+        'gh-loop.js',
+      ),
       'utf8',
     )
-    const from = src.indexOf('const loop = ghLoopFactory({')
+    const from = src.indexOf('const loop = GhLoop({')
     const block = src.slice(from, src.indexOf('const maxCycles'))
     assert.ok(
       from >= 0 && block.length > 0,
       'the GhLoop call site moved - this pin must move with it',
     )
     assert.ok(
-      /\bcodeCurrency,/.test(block),
+      /\bcodeCurrency:/.test(block),
       `loop no longer wires the measurement:\n${block}`,
     )
     assert.ok(

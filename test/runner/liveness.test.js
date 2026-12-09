@@ -4,7 +4,7 @@ const {
   LIVENESS,
   WAVE_STATES,
   classifyLiveness,
-} = require('../../src/runner/liveness')
+} = require('../../skills/coordinate/lib/loop/liveness')
 
 // #166 box 3: the vocabulary is enumerated, not prose. Every member is reachable from the classifier
 // and the classifier emits nothing outside the set - a state added to the set but never returned (or

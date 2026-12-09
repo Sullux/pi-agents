@@ -1,8 +1,8 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { protocolStatus, ownerOf } = require('../../src/coord/owner')
-const { formatBoard } = require('../../src/coord/formatters')
-const { checkScopeCollision } = require('../../src/coord/scope')
+const { protocolStatus, ownerOf } = require('../../skills/coordinate/lib/coord/owner')
+const { formatBoard } = require('../../skills/coordinate/lib/coord/formatters')
+const { checkScopeCollision } = require('../../skills/coordinate/lib/coord/scope')
 
 // #66: in a repo that carries no `status:*` labels, `statusOf`'s `|| 'unclaimed'` fallback was the
 // entire answer for every row, so the board printed `#53 unclaimed ... foxtrot` - a row that

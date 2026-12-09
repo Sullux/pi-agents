@@ -7,7 +7,7 @@ const {
   isAtCapRefusal,
   atCapRows,
   sliceSearch,
-} = require('../../src/runner/closed-window-scan.js')
+} = require('../../skills/coordinate/lib/loop/closed-window-scan.js')
 
 // #148: the CLOSED sweep must be able to complete a wide window by bisecting it, and must still answer UNKNOWN when a
 // slice cannot be read. Everything here runs against a fake `github` - no arm asserts a live population count, which
@@ -202,7 +202,16 @@ test('the at-cap classifier still matches the message the shipped client prints'
   // A prose reword in src/github/index.js would otherwise leave this module bisecting nothing while every fake-driven
   // arm above stayed green - the fake never re-derives the real sentence, so the real sentence is pinned here.
   const source = readFileSync(
-    join(__dirname, '..', '..', 'src', 'github', 'index.js'),
+    join(
+      __dirname,
+      '..',
+      '..',
+      'skills',
+      'coordinate',
+      'lib',
+      'github',
+      'index.js',
+    ),
     'utf8',
   )
   assert.ok(

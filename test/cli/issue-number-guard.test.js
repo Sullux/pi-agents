@@ -16,8 +16,8 @@ const {
   isIssueNumber,
   requireIssueNumber,
   requireMessage,
-} = require('../../src/coord/issueNumber')
-const { CoordService } = require('../../src/coord')
+} = require('../../skills/coordinate/lib/coord/issueNumber')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // pi-agents#13. `page coord <verb>` with no issue number parsed `Number(undefined)`
 // into `NaN` and kept going. Measured at 71ade02 with a recording `gh` shim, the five
@@ -108,7 +108,7 @@ const world = () => {
     rmSync(log, { force: true })
     const res = spawnSync(
       process.execPath,
-      [join(repoRoot, 'bin', 'page'), ...args],
+      [join(repoRoot, 'skills', 'coordinate', 'scripts', 'coord.js'), ...args],
       {
         cwd: repoRoot,
         encoding: 'utf8',
@@ -134,7 +134,7 @@ const world = () => {
 }
 
 const runVerb = (world, verb, extra = []) =>
-  world.run(['coord', verb, ...extra])
+  world.run([verb, ...extra])
 
 describe('#13 the argument validator refuses before anything is parsed downstream', () => {
   it('isIssueNumber takes exactly positive integers, and NaN is what a missing arg becomes', () => {
@@ -395,7 +395,7 @@ describe('#13 the CLI refuses the no-arg form for every mutating verb', () => {
   })
 
   it('the read-only verbs are untouched by the guard', () => {
-    const board = w.run(['coord', 'board'])
+    const board = w.run(['board'])
     assert.equal(board.status, 0)
     assert.match(board.stdout, /== board ==/)
   })

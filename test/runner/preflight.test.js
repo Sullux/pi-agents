@@ -7,7 +7,7 @@ const {
   prReviewGap,
   VERDICT_MARKERS,
   scanUnattestedClosures,
-} = require('../../src/runner/preflight')
+} = require('../../skills/coordinate/lib/loop/preflight')
 
 describe('Runner: Backlog Preflight', () => {
   it('returns ready if agent owns an active claimed issue', async () => {

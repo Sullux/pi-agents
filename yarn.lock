@@ -2,6 +2,11 @@
 # yarn lockfile v1
 
 
+"@sullux/event-engine@^1.0.3":
+  version "1.0.3"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine/-/event-engine-1.0.3.tgz#d8dc42760b5d3c577b5ece7d21ec1b8ae110bc3e"
+  integrity sha512-n7hrxb3HS22nt6IDt1C8muwCmTaPPYwF26jAMX5EJ3L7h7J2D104pVuXIM97mWxv8xXj4a5gmsccMzTy3J0jWQ==
+
 prettier@3.9.6:
   version "3.9.6"
   resolved "https://registry.yarnpkg.com/prettier/-/prettier-3.9.6.tgz#b3ea5146515d40fc53f18aa63f74dfab1e10dbf6"

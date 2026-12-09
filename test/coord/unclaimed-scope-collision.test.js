@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { checkScopeCollision, parseScope } = require('../../src/coord/scope')
+const { checkScopeCollision, parseScope } = require('../../skills/coordinate/lib/coord/scope')
 
 // #76: the gate's `if (!owner || owner === cleanCurrent) continue` skipped an issue with no CLAIM
 // comment out of the collision scan entirely, so two agents could claim the same CONCRETE path in
@@ -236,7 +236,7 @@ const OLD_FALSE_CLAIM =
 
 describe('scope gate #77: the advice an overlap carries is the advice an agent reads', () => {
   it('an unheld overlap is rendered as a warning about unclaimed work, not a rebase owed', async () => {
-    const { CoordService } = require('../../src/coord')
+    const { CoordService } = require('../../skills/coordinate/lib/coord')
     const h = claimHarness({})
     const coord = CoordService({
       github: h.github(),
@@ -274,7 +274,7 @@ describe('scope gate #77: the advice an overlap carries is the advice an agent r
   })
 
   it('the SAME renderer still says "rebase owed" for an in-review neighbour - the arm that keeps the fix honest', async () => {
-    const { CoordService } = require('../../src/coord')
+    const { CoordService } = require('../../skills/coordinate/lib/coord')
     const h = claimHarness({
       rivalLabels: [{ name: 'status:in-review' }],
       rivalComments: [{ body: '**CLAIM** | agent: agent-delta | at: 1' }],
@@ -300,8 +300,9 @@ describe('scope gate #77: the advice an overlap carries is the advice an agent r
   })
 
   it('the CLI line an agent actually reads carries the same advice, and drops the false clause', async () => {
-    const { Cli } = require('../../src/cli')
-    const { CoordService } = require('../../src/coord')
+    const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+    const { CoordService } = require('../../skills/coordinate/lib/coord')
     const h = claimHarness({})
     const out = []
     const cli = Cli({
@@ -351,7 +352,7 @@ describe('scope gate #77: the advice an overlap carries is the advice an agent r
 
 const adviceOf = async (rivalLabels, rivalComments = []) => {
   const h = claimHarness({ rivalLabels, rivalComments })
-  const { CoordService } = require('../../src/coord')
+  const { CoordService } = require('../../skills/coordinate/lib/coord')
   const coord = CoordService({
     github: h.github(),
     agent: 'bravo',

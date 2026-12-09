@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { CoordService } = require('../../src/coord')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // #94: `done` used to close over an unticked Done-when list without looking at it, so the board's
 // attestation column was decoration and six issues proved it (pitcairn #1207/#1201/#1193, pi

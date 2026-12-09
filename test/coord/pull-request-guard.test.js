@@ -1,12 +1,13 @@
 const { test } = require('node:test')
 const assert = require('node:assert')
-const { Cli } = require('../../src/cli')
-const { CoordService } = require('../../src/coord')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 const {
   linkedIssues,
   pullRequestRefusal,
   USAGE,
-} = require('../../src/coord/issueNumber')
+} = require('../../skills/coordinate/lib/coord/issueNumber')
 
 // pi-agents#30 - a coord verb takes an ISSUE number, and its only guard (`isIssueNumber`, #13) is a
 // NUMBER check. GitHub issues and pull requests share one number sequence and `gh` resolves either,

@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { GitHubClient, isKindReadFailure } = require('../../src/github')
-const { CoordService } = require('../../src/coord')
+const { GitHubClient, isKindReadFailure } = require('../../skills/coordinate/lib/github')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // #41: from a directory with no .git, `page coord hub "..."` exited 1 having posted nothing, and
 // its last line was `Error: Command failed: gh issue comment 4 --body <the entire message>`. The

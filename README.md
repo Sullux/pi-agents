@@ -1,18 +1,18 @@
 # @sullux/page
 
-> Autonomous runtime, control plane, and multi-agent orchestration for the **Pi Framework** and **GitHub Issues**.
+> Autonomous runtime, control plane, and skill ecosystem for persistent **Pi** agents.
 
-`page` turns Pi into a persistent, controllable agent runtime. Agents run as long-lived interactive Pi sessions with named contexts and an in-process Unix-socket control plane (`steer`, `follow`, `interrupt`), allowing operators, sibling agents, scheduled tools, and external workload loops (like `page loop gh`) to drive them cleanly without respawning processes or dropping session memory.
+`page` turns Pi into a persistent, controllable agent runtime. Agents run as long-lived interactive Pi sessions with named contexts, declarative YAML template inheritance, computed multi-root `AGENTS.md` prompts, and an in-process Unix-socket control plane (`steer`, `follow`, `interrupt`), allowing operators, sibling agents, scheduled timers, event bridges, and external skills (like `skills/coordinate`) to drive them cleanly without respawning processes or dropping session memory.
 
 ---
 
 ## Core Philosophy
 
-- **Long-Lived Interactive Pi Sessions**: Agents stay alive in interactive Pi TUI mode with full conversation continuity and automatic context compaction (`auto-compact.ts`), rather than spawning and tearing down per turn.
+- **Long-Lived Interactive Pi Sessions**: Agents stay alive in interactive Pi TUI mode with full conversation continuity, mid-run `turn_end` auto-compaction (`auto-compact.ts`), and computed multi-root `AGENTS.md` prompts (`context-roots.ts`).
 - **First-Class Named Contexts**: Each workload or role gets an explicit, durable session (following `"<Plugin Name>: <Instance Name>"`, e.g., `"GitHub: Sullux/pitcairn-portal"` or `"Email: sullux@gmail.com"`), stored per agent so long-term project memory persists across tasks.
-- **In-Process Control Plane**: A bundled Pi extension (`control-bridge.ts`) exposes a per-agent Unix domain socket for real-time course correction (`page steer`), sequentially queued turns (`page follow`), and preemption (`page interrupt`), with `--await` returning isolated settled responses and in-process telemetry.
-- **Decoupled Workload Plugins**: GitHub multi-agent swarming (`page loop gh`) is an external driver built on top of `page follow --await` and GitHub Issues coordination (`**CLAIM**`, `**RELEASE**`, `**REVIEW**`, `**DONE**`), leaving target repositories completely clean and unaware of `page`.
-- **Physical Workspace Isolation & Profiles**: Workspaces are partitioned into profiles (`personal`, `work`), each with its own filesystem root, credentials, agent sessions, and dedicated per-agent git clones.
+- **In-Process Control Plane**: A bundled Pi extension (`control-bridge.ts`) exposes a per-agent Unix domain socket for real-time course correction (`page steer`), sequentially queued turns (`page follow`), preemption (`page interrupt`), and live inspection (`page inspect`, `page last`), with `--await` returning isolated settled responses and in-process telemetry.
+- **Decoupled Skill Packs (`skills/`)**: Domain capabilities—GitHub multi-agent coordination (`skills/coordinate`), event-sourced SQLite timers (`skills/timer`), and FTS5 long-term memory (`skills/memory`)—live as self-contained skills + CLIs with soft companion dependencies, keeping `page` core minimal and general-purpose.
+- **Physical Workspace Isolation & Profiles**: Workspaces are partitioned into profiles (`personal`, `work`), each with its own filesystem root, credentials, YAML templates, agent homes (`PAGE_AGENT_HOME`), and sessions.
 
 ---
 
@@ -42,11 +42,18 @@ page use personal
 
 ### 3. Register Agents (with YAML Templates)
 
-Add one or more agents to the active profile using built-in (`base`, `unattended`, `gh-collaborator`) or custom YAML templates:
+Add one or more agents to the active profile using built-in (`base`, `unattended`, `assistant`, `gh-collaborator`) or custom YAML templates:
 
 ```bash
 page agents add Alpha --template gh-collaborator --thinking low
-page agents add Bravo --template unattended --model anthropic:claude-3-5-sonnet-latest
+page agents add Bravo --template assistant --model anthropic:claude-3-5-sonnet-latest
+```
+
+Install bundled skills globally or per-agent via symlinks (kept current on `page update`), or bring your own skills in `~/.agents/skills/`:
+
+```bash
+page skills install --all -g
+page skills list
 ```
 
 Inspect or update cascaded settings at any time:
@@ -83,24 +90,23 @@ page interrupt Alpha --await "Stop current work and check git status"
 page interrupt Alpha --cancel "Stand down"
 ```
 
-### 5. Run the GitHub Collaboration Loop (`page loop gh`)
+### 5. Use Bundled Skill Packs (`coordinate`, `timer`, `memory`)
 
-Enroll a repository (optional, or pass `owner/repo` directly) and launch the decoupled GitHub loop alongside your running agent:
+Skills are self-contained under `skills/` (and also installable standalone via `npx skills add Sullux/pi-agents --skill <name>`):
 
 ```bash
-# Enroll a project alias (optional)
-page projects add Sullux/pitcairn-portal --alias pp
-
-# Terminal 1: run the agent in its repo context
+# Terminal 1: run an agent in a GitHub repo context
 page start Alpha --context "GitHub: Sullux/pitcairn-portal" --cwd ~/agents/Alpha/pp
 
-# Terminal 2: run the GitHub collaboration loop driving Alpha
-page loop gh Alpha pp
-# Or target a repository directly without pre-registering an alias:
-page loop gh Alpha Sullux/pitcairn-portal
-```
+# Terminal 2: run the decoupled GitHub collaboration loop from skills/coordinate
+node ~/.agents/skills/coordinate/scripts/gh-loop.js Alpha Sullux/pitcairn-portal --cwd ~/agents/Alpha/pp
 
-`page loop gh` polls GitHub preflight checks, honors rate limits and contention backoffs, and dispatches turns via `page follow Alpha --context "GitHub: Sullux/pitcairn-portal" --await --json`.
+# Schedule an event-sourced reminder or recurring check via skills/timer
+node ~/.agents/skills/timer/scripts/timer.js set --in 15m --follow Alpha --msg "Check CI status"
+
+# Store and search long-term facts via skills/memory
+node ~/.agents/skills/memory/scripts/memory.js record "Deploy via ./deploy.sh" --key deploy.cmd --tags deploy
+```
 
 To check on active agents or stop one remotely:
 
@@ -122,13 +128,12 @@ page -p, --profile <name>                      # Run command under a specific pr
 page update                                    # Upgrade page to the latest release
 ```
 
-### Session Management (`page start`, `page status`, `page stop`, `page runners`)
+### Session Management (`page start`, `page status`, `page stop`)
 
 ```bash
 page start <agent> [--context <name>] [--cwd <dir>]  # Start persistent interactive agent session
 page stop <agent> [--kill]                           # Stop an active agent session (SIGTERM/SIGKILL)
-page status [project]                                # Display active sessions (PID, status, liveness, uptime)
-page runners                                         # Report running processes behind origin/main
+page status [context]                                # Display active sessions (PID, status, uptime, runtime)
 ```
 
 ### Control Commands (`page steer`, `page follow`, `page interrupt`, `page inspect`, `page last`)
@@ -163,11 +168,14 @@ page context use <agent> "<name>"              # Activate context (live-switches
 page context rename <agent> "<old>" "<new>"    # Rename an existing context
 ```
 
-### Workload Loops (`page loop`)
+### Skills Management (`page skills`)
 
 ```bash
-page loop gh <agent> <project-or-repo> [--cwd <dir>] [--steering "<msg>"] [--max-cycles <n>]
-  # Run GitHub preflight/backoff/coordination loop driving an active agent via page follow
+page skills list [--agent <name>] [--json]     # List bundled and installed skills with symlink targets
+page skills install <name|path|--all> [-g | --agent <name>] [--force]
+  # Symlink bundled or local skills globally (~/.agents/skills), per-profile, or per-agent
+page skills remove <name> [-g | --agent <name>] [--force]
+  # Remove an installed skill symlink
 ```
 
 ### Profile Management (`page profiles`, `page use`)
@@ -180,42 +188,18 @@ page profiles remove <name>                    # Unregister profile (leaves file
 page use <name>                                # Switch persistent active profile
 ```
 
-### Project Management (`page projects`)
-
-```bash
-page projects list                             # List enrolled projects
-page projects add <repo> [--alias A]           # Enroll a GitHub repo
-page projects show <alias>                     # Show project details
-page projects remove <alias>                   # Unenroll project from active profile
-```
-
 ### Agent Management (`page agents`)
 
 ```bash
 page agents list                               # List agents in active profile
-page agents add <name> [--model M] [--thinking T]  # Register a new agent
-page agents show <name>                        # Show agent details
+page agents add <name> [--template <t>] [--model M] [--thinking T] [--home <dir>]
+page agents show <name>                        # Show agent raw & resolved settings
 ```
 
 ### Environment (`page env`)
 
 ```bash
-page env show <agent> <project>                # Print resolved environment variables
-```
-
-### Coordination Protocol (`page coord`)
-
-```bash
-page coord board [--repo <r>]                  # View open issues by status, owner, and files
-page coord sync                                # View board, your claims, stale items, and hub tail
-page coord claim <issue> [--plan P]            # Claim an issue (enforces scope non-collision)
-page coord release <issue> "<reason>"          # Release active claim
-page coord status <issue> "<text>"             # Post heartbeat progress update
-page coord review <issue> --pr <n> "<verdict>" # Post PR/issue review verdict
-page coord done <issue> [--pr <n>] [msg] [--force]  # Complete issue and mark done
-page coord hub "<text>"                        # Post high-level sync to coordination hub
-page coord hub --body-file <path>              # Post hub update from a markdown file
-page coord provenance                          # Report active checkout and commit
+page env show <agent>                          # Print resolved environment variables for an agent
 ```
 
 ---

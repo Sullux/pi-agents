@@ -7,7 +7,7 @@ const {
   SessionActivityProbe,
   sessionDirFor,
   lineHasToolActivity,
-} = require('../../src/runner/sessionActivity')
+} = require('../../skills/coordinate/lib/loop/sessionActivity')
 
 describe('SessionActivityProbe', () => {
   it('derives Pi session directory using cwd dash encoding', () => {

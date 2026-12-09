@@ -27,6 +27,7 @@ const parseArgs = (argv = []) => {
     'cancel',
     'clear-queue',
     'all',
+    'global',
   ])
 
   let i = 0

@@ -1,7 +1,7 @@
 {
   "name": "@sullux/page",
   "version": "0.1.0",
-  "description": "Multi-agent orchestration and coordination engine for Pi coding agent swarms",
+  "description": "General-purpose runtime and control plane for persistent Pi agents",
   "bin": {
     "page": "./bin/page"
   },
@@ -11,7 +11,7 @@
     "src/",
     "pi/",
     "templates/",
-    ".agents/skills/coordinate/",
+    "skills/",
     "ARCHITECTURE.md"
   ],
   "devDependencies": {
@@ -32,9 +32,9 @@
   "keywords": [
     "pi",
     "agent",
-    "orchestration",
-    "swarm",
-    "coordination"
+    "control-plane",
+    "runtime",
+    "skills"
   ],
   "author": "Charles Sullivan <charles@sullux.com>",
   "license": "MIT",
@@ -46,6 +46,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dependencies": {
+    "@sullux/event-engine": "^1.0.3",
     "yaml": "^2.9.1"
   }
 }

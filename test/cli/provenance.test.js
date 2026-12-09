@@ -2,8 +2,12 @@ const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
 const { join } = require('node:path')
-const { Provenance } = require('../../src/cli/selfcheck')
-const { Cli } = require('../../src/cli')
+const { Provenance } = require('../../skills/coordinate/lib/cli/selfcheck')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => {
+  const c = CoordCli(opts)
+  return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) }
+}
 
 // #18: this repo has no build step, and `which page` resolves straight into the shared checkout, so
 // the tree IS the program every agent runs - a sibling's branch or mid-probe edit silently becomes
@@ -348,7 +352,7 @@ describe('coord dispatch (#18)', () => {
     )
     assert.match(
       h.out[0],
-      /Usage: page <command>/,
+      /Usage: coord <verb>/,
       'the unknown verb no longer renders usage into the injected sink',
     )
   })
@@ -357,7 +361,7 @@ describe('coord dispatch (#18)', () => {
     const root = join(__dirname, '..', '..')
     const text = execFileSync(
       process.execPath,
-      [join(root, 'bin', 'page'), 'coord', 'provenance'],
+      [join(root, 'skills', 'coordinate', 'scripts', 'coord.js'), 'provenance'],
       {
         cwd: root,
         encoding: 'utf8',

@@ -35,22 +35,18 @@ describe('ConfigLoader', () => {
     assert.equal(system.defaultThinking, 'off')
   })
 
-  it('resolves 4-tier environment variables correctly', () => {
+  it('resolves multi-tier environment variables across system, profile, and agent', () => {
     const files = {
       '/mock/home/.config/page/config.json': JSON.stringify({
-        defaultEnv: { GLOBAL_VAR: 'global' },
+        defaultEnv: { GLOBAL_VAR: 'global', AGENT_VAR: 'from-system' },
       }),
-      '/mock/home/.config/page/projects/portal.json': JSON.stringify({
-        repo: 'Sullux/pitcairn-portal',
-        defaultEnv: { PORT: '3000', PROJECT_NAME: 'portal' },
-      }),
+      '/mock/home/agents/.page/profile.env':
+        'PROFILE_VAR=from-profile\nAGENT_VAR=from-profile\n',
       '/mock/home/agents/alpha/agent.json': JSON.stringify({
         model: 'custom:alpha-model',
         thinking: 'medium',
         env: { AGENT_VAR: 'alpha-custom' },
       }),
-      '/mock/home/agents/alpha/projects/portal.env':
-        'PORT=3001\nINSTANCE_VAR=delta-test\n',
     }
 
     const mockFs = {
@@ -60,13 +56,10 @@ describe('ConfigLoader', () => {
     }
 
     const loader = ConfigLoader({ fs: mockFs, homeDir: '/mock/home' })
-    const resolved = loader.resolveInstanceEnv('alpha', 'portal')
+    const resolved = loader.resolveInstanceEnv('alpha')
 
     assert.equal(resolved.GLOBAL_VAR, 'global')
-    assert.equal(resolved.PROJECT_NAME, 'portal')
+    assert.equal(resolved.PROFILE_VAR, 'from-profile')
     assert.equal(resolved.AGENT_VAR, 'alpha-custom')
-    assert.equal(resolved.PORT, '3001') // Instance overrides project default
-    assert.equal(resolved.INSTANCE_VAR, 'delta-test')
-    assert.equal(resolved.COORD_AGENT, 'agent-alpha')
   })
 })

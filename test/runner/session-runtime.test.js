@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { SessionTracker } = require('../../src/runner/sessionTracker')
+const { SessionTracker } = require('../../src/runtime/sessionTracker')
 
 // #167 box 5: a session records the runtime that started it, so the board can name what each
 // agent is running. Injected identity keeps the pin deterministic (no real git spawn).

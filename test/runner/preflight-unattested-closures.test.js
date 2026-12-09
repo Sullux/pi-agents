@@ -1,6 +1,6 @@
 const { it } = require('node:test')
 const assert = require('node:assert/strict')
-const { scanUnattestedClosures } = require('../../src/runner/preflight')
+const { scanUnattestedClosures } = require('../../skills/coordinate/lib/loop/preflight')
 
 // #107: the guard built to catch closed-but-unattested work read NOTHING at pitcairn and reported a clean
 // board, because the sweep asked `gh` for the whole closed set (553 at filing, against a 500 ceiling) and the
@@ -175,7 +175,7 @@ it('an at-cap read is UNKNOWN, not clean - and the note names the window it aske
 })
 
 it('the sweep really reaches gh with the predicate: an argv pin through the execFile seam', async () => {
-  const { GitHubClient } = require('../../src/github')
+  const { GitHubClient } = require('../../skills/coordinate/lib/github')
   const argv = []
   const c = GitHubClient({
     execFile: (cmd, args) => {

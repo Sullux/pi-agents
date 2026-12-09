@@ -3,23 +3,30 @@ const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
 const { join } = require('node:path')
 const { Cli } = require('../../src/cli')
-
-// #19: `printHelp()` wrote to the GLOBAL `console.log`, so `Cli({ stdout, stderr })` could not see its
-// own usage path. The consequence measured in #18's pin set: a test that injected sinks asserted
-// `h.out` was EMPTY after an unknown verb, because that is what the sink genuinely received while 2KB
-// of usage text went past it. Every arm below therefore asserts CONTENT in the injected sink, and the
-// leak arm asserts the converse - the global console receives none of it. Pre-fix the leak arm is the
-// one that reddens; the content arms alone would pass vacuously on a blank write, so they name
-// distinctive lines rather than a non-empty check.
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
 
 const UsageAnchor = 'Usage: page <command> [subcommand] [args...] [flags]'
-const SectionAnchor = 'Coordination Commands:'
-const VerbAnchor = 'coord board'
+const SectionAnchor = 'Skills Commands:'
+const VerbAnchor = 'skills install'
 
-const harness = ({ note = () => '' } = {}) => {
+const CoordUsageAnchor = 'Usage: coord <verb> [args...] [flags]'
+const CoordSectionAnchor = 'Coordination Commands:'
+const CoordVerbAnchor = 'coord board [--repo <r>]'
+
+const harness = () => {
   const out = []
   const err = []
   const cli = Cli({
+    stdout: (line) => out.push(line),
+    stderr: (line) => err.push(line),
+  })
+  return { out, err, run: (argv) => cli.run(argv) }
+}
+
+const coordHarness = ({ note = () => '' } = {}) => {
+  const out = []
+  const err = []
+  const cli = CoordCli({
     coordFactory: () => ({}),
     provenance: { note, describe: () => 'D' },
     stdout: (line) => out.push(line),
@@ -28,9 +35,9 @@ const harness = ({ note = () => '' } = {}) => {
   return { out, err, run: (argv) => cli.run(argv) }
 }
 
-const renderedUsage = (lines) =>
+const renderedUsage = (lines, anchor = UsageAnchor) =>
   assert.ok(
-    lines.some((l) => l.includes(UsageAnchor)),
+    lines.some((l) => l.includes(anchor)),
     `the injected sink never received the usage header (got ${JSON.stringify(lines)})`,
   )
 
@@ -57,9 +64,9 @@ describe('Cli: the usage path honors the injected sink (#19)', () => {
     renderedUsage(h.out)
     assert.ok(
       h.out[0].includes(SectionAnchor),
-      'the Coordination Commands section is missing',
+      'the Skills Commands section is missing',
     )
-    assert.ok(h.out[0].includes(VerbAnchor), 'the coord verb list is missing')
+    assert.ok(h.out[0].includes(VerbAnchor), 'the skills verb list is missing')
     assert.deepEqual(h.err, [], 'the help path wrote to stderr')
   })
 
@@ -75,24 +82,23 @@ describe('Cli: the usage path honors the injected sink (#19)', () => {
     renderedUsage(h.out)
   })
 
-  it('the unknown-verb fall-through renders usage into the sink and still exits 1', async () => {
+  it('coord unknown-verb fall-through renders coord usage into the sink and exits 1', async () => {
     const note = 'coord note: #19 ADVISORY'
-    const h = harness({ note: () => note })
+    const h = coordHarness({ note: () => note })
     assert.equal(
-      await h.run(['coord', 'frobnicate']),
+      await h.run(['frobnicate']),
       1,
       'the unknown verb changed its exit code',
     )
-    // the advisory stays on stderr: threading the sink must not have moved it onto stdout
     assert.deepEqual(h.err, [note])
-    renderedUsage(h.out)
+    renderedUsage(h.out, CoordUsageAnchor)
+    assert.ok(h.out[0].includes(CoordSectionAnchor))
+    assert.ok(h.out[0].includes(CoordVerbAnchor))
   })
 
   it('neither usage render touches the global console (the defect itself)', async () => {
-    for (const argv of [['help'], ['--help'], ['coord', 'frobnicate']]) {
+    for (const argv of [['help'], ['--help'], ['unknown-cmd']]) {
       const h = harness()
-      // filtered to the anchor rather than "console.log was called", because the test reporter writes
-      // through the same global and an unfiltered assert would measure the harness, not the program
       const { result, seen } = await withGlobalCaptured(() => h.run(argv))
       const leaked = seen.filter((line) => line.includes(UsageAnchor))
       assert.deepEqual(
@@ -117,15 +123,13 @@ describe('Cli: the usage path honors the injected sink (#19)', () => {
         encoding: 'utf8',
       },
     )
-    // this is the arm that keeps the default (`sink = console.log`) honest: threading stdout through
-    // `Cli` must not break the un-injected path an agent actually runs
     assert.ok(
       text.includes(UsageAnchor),
       'the shipped binary stopped printing its usage',
     )
     assert.ok(
       text.includes(SectionAnchor),
-      'the shipped binary lost the coord section',
+      'the shipped binary lost the skills section',
     )
   })
 })

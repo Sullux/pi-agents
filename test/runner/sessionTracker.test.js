@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { SessionTracker } = require('../../src/runner/sessionTracker')
+const { SessionTracker } = require('../../src/runtime/sessionTracker')
 
 describe('SessionTracker', () => {
   it('creates, reads, and cleans up session file', () => {

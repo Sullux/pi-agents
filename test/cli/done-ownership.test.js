@@ -6,9 +6,10 @@ const assert = require('node:assert')
 // nonzero and says why, the documented arity mentions the override, and a bypassed guard leaves a
 // visible trace in the operator's own output. On the shared @Sullux account nothing else attributes
 // a close, so --force without a printed note would be an unlogged step onto a peer's work.
-const { Cli } = require('../../src/cli')
-const { CoordService } = require('../../src/coord')
-const { USAGE } = require('../../src/coord/issueNumber')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+const { CoordService } = require('../../skills/coordinate/lib/coord')
+const { USAGE } = require('../../skills/coordinate/lib/coord/issueNumber')
 
 // The CLAIM comment is built from the SAME identity the service is constructed with, never from
 // the agent the CLI resolved out of the ambient COORD_AGENT. The first version interpolated

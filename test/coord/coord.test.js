@@ -1,12 +1,12 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { cleanAgent, ownerOf, isMine } = require('../../src/coord/owner')
+const { cleanAgent, ownerOf, isMine } = require('../../skills/coordinate/lib/coord/owner')
 const {
   parseScope,
   checkScopeCollision,
   pathOverlaps,
-} = require('../../src/coord/scope')
-const { evaluateClaimRace, liveClaims } = require('../../src/coord/race')
+} = require('../../skills/coordinate/lib/coord/scope')
+const { evaluateClaimRace, liveClaims } = require('../../skills/coordinate/lib/coord/race')
 
 describe('Coordination Engine: Owner Resolution', () => {
   it('cleanAgent normalizes agent callsigns', () => {
@@ -302,7 +302,7 @@ describe('Coordination Engine: Scope & Collisions', () => {
     // A bare directory now means "everything under here", which is invisible in a FILES column unless the
     // cell says so: `src/server` and `src/server/` are the same claim, and only the second one reads as a
     // region to the next agent. Globs already announce their own breadth, so they are left verbatim.
-    const { CoordService } = require('../../src/coord/index')
+    const { CoordService } = require('../../skills/coordinate/lib/coord/index')
     const broad = {
       number: 1281,
       title: 'per-person immigration emails',
@@ -805,7 +805,7 @@ describe('Coordination Engine: annotated Files entries (#10)', () => {
 // Slicing the end of a truncated array does not degrade gradually: it freezes forever.
 describe('Coordination Engine: comment-timeline completeness', () => {
   const CEILING = 100
-  const { CoordService } = require('../../src/coord/index')
+  const { CoordService } = require('../../skills/coordinate/lib/coord/index')
 
   const claimOf = (agent) => ({
     body: `**CLAIM** | agent: agent-${agent} | human: @Sullux | at: 1`,
@@ -1154,7 +1154,7 @@ describe('Coordination Engine: comment-timeline completeness', () => {
 // the board's only unclaimed issue, still refused against echo's in-review #786 on
 // public/styles/global.css and test/e2e/resident.spec.js.
 describe('Coordination Engine: status-aware scope collision (#863)', () => {
-  const { parseSplits, statusOf } = require('../../src/coord/scope')
+  const { parseSplits, statusOf } = require('../../skills/coordinate/lib/coord/scope')
 
   // pitcairn #820 vs #786, the live shape: same two paths, only the STATUS differs between arms.
   const overlapping = (status) => ({
@@ -1286,7 +1286,7 @@ describe('Coordination Engine: status-aware scope collision (#863)', () => {
   it('the board renders a 0-entry scope loudly, not as the same dash an absent label gets', async () => {
     // pitcairn #769: heading was an H3, so /^## Files/ never matched. It rendered as free on the
     // board while claim refused it - the two surfaces disagreed about the same fact.
-    const { CoordService } = require('../../src/coord/index')
+    const { CoordService } = require('../../skills/coordinate/lib/coord/index')
     const h3 = {
       number: 769,
       title: 'seed data',
@@ -1428,7 +1428,7 @@ describe('Coordination Engine: a third-party close-out does not de-own (pi-agent
   })
 
   it('board renders the holder of a reopened issue a bystander closed', () => {
-    const { formatBoard } = require('../../src/coord/formatters')
+    const { formatBoard } = require('../../skills/coordinate/lib/coord/formatters')
     const rowFor = (out) =>
       out.split('\n').find((line) => line.includes('#1030')) || ''
 

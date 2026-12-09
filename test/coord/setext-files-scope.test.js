@@ -7,8 +7,8 @@ const assert = require('node:assert/strict')
 // that sat visibly unclaimed on the board while being structurally unclaimable. The same anchor gap
 // cuts the other way too: an ATX `## Files` followed by a setext `Notes` leaked that section's prose
 // as paths, so one format could both under-declare and OVER-declare.
-const { parseScope, filesSectionDiagnosis } = require('../../src/coord/scope')
-const { CoordService } = require('../../src/coord')
+const { parseScope, filesSectionDiagnosis } = require('../../skills/coordinate/lib/coord/scope')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 const ATX = [
   '## Goal',

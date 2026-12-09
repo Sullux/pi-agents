@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { CoordService } = require('../../src/coord')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 describe('Coordination Protocol: Service Methods', () => {
   it('hub command strips leading subverbs and formats SYNC comment', async () => {
@@ -318,7 +318,7 @@ describe('Coordination Protocol: Service Methods', () => {
   })
 
   it('formatBoard does not truncate long agent owner IDs', () => {
-    const { formatBoard } = require('../../src/coord/formatters')
+    const { formatBoard } = require('../../skills/coordinate/lib/coord/formatters')
     const longAgent = 'qwen3.8-flash-foxtrot'
     const issues = [
       {
@@ -366,7 +366,7 @@ describe('Coordination Protocol: label-shape contract (#15)', () => {
   const asStrings = (...names) => names
 
   it('renders the identical board row from object labels and string labels', () => {
-    const { formatBoard } = require('../../src/coord/formatters')
+    const { formatBoard } = require('../../skills/coordinate/lib/coord/formatters')
     const obj = formatBoard(
       [status(asObjects('status:claimed', 'ws:qa-audit', 'p2'))],
       'other',
@@ -388,7 +388,7 @@ describe('Coordination Protocol: label-shape contract (#15)', () => {
   })
 
   it('filters the hub out of the board under BOTH shapes - the silent half of #15', () => {
-    const { formatBoard } = require('../../src/coord/formatters')
+    const { formatBoard } = require('../../skills/coordinate/lib/coord/formatters')
     const obj = formatBoard(
       [hubRow(asObjects('hub')), status(asObjects('status:claimed'))],
       'other',
@@ -411,7 +411,7 @@ describe('Coordination Protocol: label-shape contract (#15)', () => {
   })
 
   it('derives STATUS from the timeline for a label-less issue under both shapes (#66)', () => {
-    const { formatBoard } = require('../../src/coord/formatters')
+    const { formatBoard } = require('../../skills/coordinate/lib/coord/formatters')
     const obj = formatBoard([status([])], 'other')
     const str = formatBoard([status([])], 'other')
 
@@ -438,7 +438,7 @@ describe('Coordination Protocol: label-shape contract (#15)', () => {
   })
 
   it('formatSync reads its two label sites through the same accessor', () => {
-    const { formatSync } = require('../../src/coord/formatters')
+    const { formatSync } = require('../../skills/coordinate/lib/coord/formatters')
     const build = (labels, humanLabels) =>
       formatSync({
         // shape-faithful decoy: whatever label vocabulary the arm is testing, the decoy speaks it too
@@ -484,7 +484,7 @@ describe('Coordination Protocol: label-shape contract (#15)', () => {
   })
 
   it('exports the tolerant accessor so there is one definition, not two', () => {
-    const { labelNames, statusOf } = require('../../src/coord/scope')
+    const { labelNames, statusOf } = require('../../skills/coordinate/lib/coord/scope')
 
     assert.deepEqual(labelNames({ labels: [{ name: 'p1' }, 'p2'] }), [
       'p1',
@@ -986,7 +986,7 @@ describe('#28 done refuses to close an issue the caller does not hold', () => {
 })
 
 describe("#28 hasClaimBy shares ownerOf's parser, so the token shape cannot drift", () => {
-  const { hasClaimBy } = require('../../src/coord/owner')
+  const { hasClaimBy } = require('../../skills/coordinate/lib/coord/owner')
 
   it('a line-initial CLAIM by the caller counts, and a prose mention does not', async () => {
     assert.equal(
@@ -1030,7 +1030,7 @@ describe('#71: one case rule answers "does this issue carry label X" across src/
     comments: [],
   }
   const tail = (labels) =>
-    require('../../src/coord/formatters').formatSync({
+    require('../../skills/coordinate/lib/coord/formatters').formatSync({
       issues: [
         decoy,
         { number: 12, title: 'Hub', body: '', labels, comments: [] },
@@ -1042,7 +1042,7 @@ describe('#71: one case rule answers "does this issue carry label X" across src/
 
   const serviceTo = (labels) => {
     const posted = []
-    const coord = require('../../src/coord').CoordService({
+    const coord = require('../../skills/coordinate/lib/coord').CoordService({
       github: {
         issueKind: async () => ({ isPullRequest: false, state: 'OPEN' }),
         listIssues: async () => [
@@ -1088,14 +1088,14 @@ describe('#71: one case rule answers "does this issue carry label X" across src/
   })
 
   it('statusOf folds, so STATUS:Claimed reads as claimed rather than unclaimed', () => {
-    const { statusOf } = require('../../src/coord/scope')
+    const { statusOf } = require('../../skills/coordinate/lib/coord/scope')
     assert.equal(statusOf({ labels: asObjects('STATUS:Claimed') }), 'claimed')
     assert.equal(
       statusOf({ labels: asObjects('status:claimed') }),
       'claimed',
       'the common case is unchanged',
     )
-    const row = require('../../src/coord/formatters').formatBoard(
+    const row = require('../../skills/coordinate/lib/coord/formatters').formatBoard(
       [
         {
           number: 42,
@@ -1111,7 +1111,7 @@ describe('#71: one case rule answers "does this issue carry label X" across src/
   })
 
   it('priorityLabel folds, so P2 is the P cell, and a near-miss label stays a near-miss', () => {
-    const { formatBoard } = require('../../src/coord/formatters')
+    const { formatBoard } = require('../../skills/coordinate/lib/coord/formatters')
     const row = formatBoard(
       [
         {
@@ -1145,7 +1145,7 @@ describe('#71: one case rule answers "does this issue carry label X" across src/
   })
 
   it('the fold matches WHOLE labels only: HUBLINE is not hub', () => {
-    const { hasLabelName } = require('../../src/coord/scope')
+    const { hasLabelName } = require('../../skills/coordinate/lib/coord/scope')
     const issue = { labels: asObjects('HUBLINE', 'hubb', 'status-hub') }
     assert.equal(
       hasLabelName(issue, 'hub'),
@@ -1163,10 +1163,10 @@ describe('#71: one case rule answers "does this issue carry label X" across src/
     const read = (m) =>
       require('node:fs').readFileSync(require.resolve(m), 'utf8')
     assert.ok(
-      !read('../../src/coord/index.js').includes('toLowerCase'),
+      !read('../../skills/coordinate/lib/coord/index.js').includes('toLowerCase'),
       'the resolver must read the fold through scope.js - a second private fold here is the exact divergence #71 files, and the comment above labelsOf deliberately does not quote the old expression',
     )
-    const scope = read('../../src/coord/scope.js')
+    const scope = read('../../skills/coordinate/lib/coord/scope.js')
     assert.match(scope, /const labelKey = /, 'the rule lives in scope.js')
     assert.match(
       scope,

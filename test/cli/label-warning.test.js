@@ -1,7 +1,8 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { Cli } = require('../../src/cli')
-const { CoordService } = require('../../src/coord')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // pi-agents#34, CLI half. The service now returns `{ ok: true, labelWarning }` where it used to
 // throw, which is only an improvement if the operator HEARS about the half-done state: a silent

@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { completedByOther } = require('../../src/coord/owner')
+const { completedByOther } = require('../../skills/coordinate/lib/coord/owner')
 
 // #167 box 3: the arbitration consumer is format-proof. completedByOther decides Rule C
 // protection from the `at:` stamps; these arms pin that a refused token never participates

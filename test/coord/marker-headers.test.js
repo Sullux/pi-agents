@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { CoordService } = require('../../src/coord')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // #167 box 2: every marker template renders its `at:` through the ONE formatter. These arms
 // drive the real verbs with an injected clock and pin the FULL rendered header string - not

@@ -3,8 +3,9 @@ const assert = require('node:assert/strict')
 const { writeFileSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
-const { Cli } = require('../../src/cli')
-const { CoordService } = require('../../src/coord')
+const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
+const Cli = (opts) => { const c = CoordCli(opts); return { run: (argv) => c.run(argv[0] === 'coord' ? argv.slice(1) : argv) } }
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // #3: pins the reported SYMPTOM at the verb, not just the helper - `page coord hub`
 // used to exit 0 and print `Posted to hub` having posted a 23-byte header with no

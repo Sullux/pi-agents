@@ -380,6 +380,7 @@ const SettingsResolver = ({
       path.join(agentsRoot, '.agents', 'skills', ref),
       path.join(homeDir, '.agents', 'skills', ref),
       path.join(homeDir, '.pi', 'agent', 'skills', ref),
+      path.join(repoRoot, 'skills', ref),
       path.join(repoRoot, '.agents', 'skills', ref),
     ].filter(Boolean)
     return candidates.find((c) => fs.existsSync && fs.existsSync(c)) || null

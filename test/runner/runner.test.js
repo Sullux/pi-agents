@@ -4,7 +4,7 @@ const {
   Runner,
   resolveCyclePrompt,
   describeReviewGaps,
-} = require('../../src/runner')
+} = require('../../skills/coordinate/lib/loop')
 
 describe('Runner: Loop Execution and Continuation Prompts', () => {
   it('passes minimal continuation prompt when continuing an active session', async () => {

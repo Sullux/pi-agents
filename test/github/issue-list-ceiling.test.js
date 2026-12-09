@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { GitHubClient, ISSUE_PAGE_CEILING } = require('../../src/github')
-const { CoordService } = require('../../src/coord')
+const { GitHubClient, ISSUE_PAGE_CEILING } = require('../../skills/coordinate/lib/github')
+const { CoordService } = require('../../skills/coordinate/lib/coord')
 
 // #85: `listIssues` asked gh for 100 rows, never compared the reply to that number, and swallowed a
 // parse failure as `return []`. Both halves ended the same way at the scope gate: an EMPTY open set,
