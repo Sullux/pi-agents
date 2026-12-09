@@ -2,6 +2,43 @@ const os = require('node:os')
 const path = require('node:path')
 const { MemoryStore } = require('./store')
 
+const VALUELESS_FLAGS = new Set([
+  'json',
+  'all',
+  'full',
+  'touch',
+  'record-recall',
+])
+
+const VALUE_REQUIRED_FLAGS = new Set([
+  'db',
+  'key',
+  'id',
+  'kind',
+  'context',
+  'tags',
+  'tag',
+  'source',
+  'session',
+  'entry',
+  'epoch',
+  'confidence',
+  'content',
+  'reason',
+  'limit',
+  'lines',
+  'mode',
+  'min-score',
+  'snippet-chars',
+  'walk',
+  'window',
+  'before',
+  'after',
+  'prev',
+  'next',
+  'exclude-session-since',
+])
+
 const parseMemoryArgs = (argv = []) => {
   const args = [...argv]
   if (
@@ -15,7 +52,6 @@ const parseMemoryArgs = (argv = []) => {
   const command = args.shift()
   const positionals = []
   const flags = {}
-  const valueless = new Set(['json', 'all'])
 
   let i = 0
   while (i < args.length) {
@@ -31,9 +67,9 @@ const parseMemoryArgs = (argv = []) => {
         flags[key.slice(0, idx)] = key.slice(idx + 1)
         i += 1
       } else if (
-        !valueless.has(key) &&
+        !VALUELESS_FLAGS.has(key) &&
         i + 1 < args.length &&
-        !args[i + 1].startsWith('-')
+        (VALUE_REQUIRED_FLAGS.has(key) || !args[i + 1].startsWith('-'))
       ) {
         flags[key] = args[i + 1]
         i += 2
@@ -75,8 +111,15 @@ const formatMemoryLine = (m) => {
   const tags = m.tags?.length ? ` [${m.tags.join(', ')}]` : ''
   const key = m.key ? ` key=${m.key}` : ''
   const ctx = m.context ? ` ctx="${m.context}"` : ''
+  const score = m.score !== undefined ? ` score=${m.score}` : ''
   const flag = m.forgotten ? ' (forgotten)' : ''
-  return `${m.id} (${m.kind}${key}${ctx}${tags}${flag}): ${m.content}`
+  const rangeNote = m.snippetRange?.truncated
+    ? ` (lines ${m.snippetRange.startLine}-${m.snippetRange.endLine}/${m.snippetRange.totalLines}; run 'memory get ${m.key || m.id}' for full)`
+    : m.slice
+      ? ` (lines ${m.slice.startLine}-${m.slice.endLine}/${m.slice.totalLines})`
+      : ''
+  const prefix = m.isAnchor ? '* ' : ''
+  return `${prefix}${m.id} (${m.kind}${key}${ctx}${tags}${score}${flag})${rangeNote}: ${m.content}`
 }
 
 const printHelp = (sink = console.log) => {
@@ -84,14 +127,25 @@ const printHelp = (sink = console.log) => {
 Usage: memory <command> [args...] [flags]
 
 Commands:
-  record "<text>"    Save a durable fact, preference, decision, or episode
-                       [--key <k>] [--kind fact|preference|decision|episode|note]
-                       [--context "<ctx>"] [--tags a,b] [--source <s>] [--json]
+  record "<text>"    Save a durable fact, preference, decision, pitfall, or episode
+                       [--key <k>] [--kind fact|preference|decision|pitfall|episode|note]
+                       [--context "<ctx>"] [--tags a,b] [--source explicit|episode|compaction]
+                       [--session <id>] [--entry <id>] [--epoch <n>] [--json]
   update <id|key> "<text>"  Update an existing memory [--tags a,b] [--kind <k>] [--json]
   forget <id|key>    Mark a memory forgotten [--reason "<why>"] [--json]
-  search "<query>"   Full-text search (SQLite FTS5) [--context "<ctx>"] [--kind <k>] [--tag <t>] [--limit <n>] [--json]
-  list               List active memories [--context "<ctx>"] [--kind <k>] [--tag <t>] [--all] [--limit <n>] [--json]
-  get <id|key>       Show a single memory [--json]
+  touch <id|key>     Record usefulness & reset recency [--reason "<why>"] [--json]
+  search ["<query>"] Snippet-first FTS5 + recency/usefulness search
+                       [--context "<ctx>"] [--kind <k>] [--tag <t>] [--tags a,b]
+                       [--mode explicit|implicit] [--min-score <n>] [--snippet-chars <n>] [--full]
+                       [--key <anchor> | --id <anchor>] [--walk <delta>] [--window <dur>]
+                       [--before <ts|dur>] [--after <ts|dur>]
+                       [--exclude-session-since <sid:ts>] [--record-recall] [--limit <n>] [--json]
+  around <id|key>    Inspect chronological neighborhood around an anchor memory
+                       [--before <dur>] [--after <dur>] [--prev <n>] [--next <n>]
+                       [--context "<ctx>"] [--kind <k>] [--tag <t>] [--limit <n>] [--json]
+  list               List active memories [--context "<ctx>"] [--kind <k>] [--tag <t>]
+                       [--before <ts|dur>] [--after <ts|dur>] [--all] [--limit <n>] [--json]
+  get <id|key>       Show full memory or line slice [--lines <start..end>] [--touch] [--json]
   export             Render active memories as Markdown [--context "<ctx>"]
   log                Show recent memory events [--limit <n>] [--json]
 
@@ -134,7 +188,10 @@ const MemoryCli = ({
           context: flags.context ? String(flags.context) : '',
           tags: parseTags(flags.tags) || [],
           content,
-          source: flags.source ? String(flags.source) : '',
+          source: flags.source ? String(flags.source) : 'explicit',
+          sessionId: flags.session ? String(flags.session) : '',
+          entryId: flags.entry ? String(flags.entry) : '',
+          compactionEpoch: flags.epoch ? Number(flags.epoch) : 0,
           ...(flags.confidence !== undefined
             ? { confidence: Number(flags.confidence) }
             : {}),
@@ -187,14 +244,65 @@ const MemoryCli = ({
         return 0
       }
 
+      if (command === 'touch') {
+        const [idOrKey] = positionals
+        if (!idOrKey) {
+          stderr('Usage: memory touch <id|key> [--reason "<why>"]')
+          return 1
+        }
+        const touched = await store.touch(
+          idOrKey,
+          flags.reason ? String(flags.reason) : 'explicit',
+        )
+        if (!touched) {
+          stderr(`Error: Memory '${idOrKey}' not found.`)
+          return 1
+        }
+        if (flags.json) stdout(JSON.stringify(touched, null, 2))
+        else stdout(`Touched ${formatMemoryLine(touched)}`)
+        return 0
+      }
+
       if (command === 'search' || command === 'find') {
         const query = positionals.join(' ')
         const items = store.search(query, {
           context: flags.context ? String(flags.context) : undefined,
           kind: flags.kind ? String(flags.kind) : undefined,
           tag: flags.tag ? String(flags.tag) : undefined,
+          tags: parseTags(flags.tags) || [],
+          source: flags.source ? String(flags.source) : undefined,
+          mode: flags.mode ? String(flags.mode) : 'explicit',
+          minScore:
+            flags['min-score'] !== undefined ? Number(flags['min-score']) : 0,
+          snippetChars: flags['snippet-chars']
+            ? Number(flags['snippet-chars'])
+            : 240,
+          includeFull: Boolean(flags.full),
+          anchor: flags.key
+            ? String(flags.key)
+            : flags.id
+              ? String(flags.id)
+              : undefined,
+          walk: flags.walk ? String(flags.walk) : undefined,
+          window: flags.window ? String(flags.window) : undefined,
+          before: flags.before ? String(flags.before) : undefined,
+          after: flags.after ? String(flags.after) : undefined,
+          excludeSessionSince: flags['exclude-session-since']
+            ? String(flags['exclude-session-since'])
+            : undefined,
           limit: flags.limit ? Number(flags.limit) : 20,
         })
+        if (flags['record-recall'] && items.length) {
+          await store.markRecalled(
+            items.map((i) => i.id),
+            {
+              ...(flags.session ? { sessionId: String(flags.session) } : {}),
+              ...(flags.epoch !== undefined
+                ? { compactionEpoch: Number(flags.epoch) }
+                : {}),
+            },
+          )
+        }
         if (flags.json) stdout(JSON.stringify(items, null, 2))
         else {
           stdout(
@@ -206,11 +314,47 @@ const MemoryCli = ({
         return 0
       }
 
+      if (command === 'around') {
+        const [idOrKey] = positionals
+        if (!idOrKey) {
+          stderr('Usage: memory around <id|key> [--before 30m] [--after 30m]')
+          return 1
+        }
+        const items = store.around(idOrKey, {
+          before: flags.before ? String(flags.before) : '30m',
+          after: flags.after ? String(flags.after) : '30m',
+          ...(flags.prev !== undefined ? { prev: Number(flags.prev) } : {}),
+          ...(flags.next !== undefined ? { next: Number(flags.next) } : {}),
+          context: flags.context ? String(flags.context) : undefined,
+          kind: flags.kind ? String(flags.kind) : undefined,
+          tag: flags.tag ? String(flags.tag) : undefined,
+          tags: parseTags(flags.tags) || [],
+          limit: flags.limit ? Number(flags.limit) : 20,
+        })
+        if (!items) {
+          stderr(`Error: Memory '${idOrKey}' not found.`)
+          return 1
+        }
+        if (flags.json) stdout(JSON.stringify(items, null, 2))
+        else {
+          stdout(
+            items.length
+              ? items.map(formatMemoryLine).join('\n')
+              : 'No surrounding memories.',
+          )
+        }
+        return 0
+      }
+
       if (command === 'list' || command === 'ls') {
         const items = store.list({
           context: flags.context ? String(flags.context) : undefined,
           kind: flags.kind ? String(flags.kind) : undefined,
           tag: flags.tag ? String(flags.tag) : undefined,
+          tags: parseTags(flags.tags) || [],
+          source: flags.source ? String(flags.source) : undefined,
+          before: flags.before ? String(flags.before) : undefined,
+          after: flags.after ? String(flags.after) : undefined,
           includeForgotten: Boolean(flags.all),
           limit: flags.limit ? Number(flags.limit) : 50,
         })
@@ -228,13 +372,21 @@ const MemoryCli = ({
       if (command === 'get') {
         const [idOrKey] = positionals
         if (!idOrKey) {
-          stderr('Usage: memory get <id|key>')
+          stderr('Usage: memory get <id|key> [--lines <start..end>]')
           return 1
         }
-        const item = store.get(idOrKey)
+        let item = store.get(idOrKey, {
+          lines: flags.lines ? String(flags.lines) : undefined,
+        })
         if (!item) {
           stderr(`Error: Memory '${idOrKey}' not found.`)
           return 1
+        }
+        if (flags.touch) {
+          await store.touch(item.id, 'get')
+          item = store.get(item.id, {
+            lines: flags.lines ? String(flags.lines) : undefined,
+          })
         }
         if (flags.json) stdout(JSON.stringify(item, null, 2))
         else stdout(formatMemoryLine(item))
