@@ -1,0 +1,9 @@
+extends: unattended
+skills:
+  - coordinate
+instructions:
+  - Follow the coordinate skill protocol for GitHub issue claims, status updates, reviews, and handoffs.
+compaction:
+  preserve:
+    - Active GitHub coordinate claim status, claimed issue numbers, workstream labels, and branch names.
+    - Active PR numbers, unresolved reviewer comments, and merge blockers.

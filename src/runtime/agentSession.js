@@ -16,6 +16,7 @@ const resolveAgentContext = ({
   agent,
   contextName,
   cwd,
+  home,
   fs = defaultFs,
 }) => {
   if (contextName) {
@@ -42,7 +43,9 @@ const resolveAgentContext = ({
   if (active) return { ok: true, context: active }
 
   const workspaceDir =
-    cwd || path.join(contextManager.getSessionsDir(agent), '..', 'workspace')
+    cwd ||
+    home ||
+    path.join(contextManager.getSessionsDir(agent), '..', 'workspace')
   const resolvedWorkspace = path.resolve(workspaceDir)
   if (!fs.existsSync(resolvedWorkspace) && fs.mkdirSync) {
     fs.mkdirSync(resolvedWorkspace, { recursive: true })
@@ -58,6 +61,8 @@ const buildPiArgs = ({
   sessionsDir,
   model,
   thinking,
+  skills = [],
+  extensions = [],
   fs = defaultFs,
   extensionsDir = path.resolve(__dirname, '../../pi/extensions'),
 }) => {
@@ -73,39 +78,70 @@ const buildPiArgs = ({
   if (model) args.push('--model', model)
   if (thinking) args.push('--thinking', thinking)
 
-  args.push(
-    '--extension',
+  const coreExtensions = [
     path.join(extensionsDir, 'auto-compact.ts'),
-    '--extension',
     path.join(extensionsDir, 'control-bridge.ts'),
-  )
+    path.join(extensionsDir, 'context-roots.ts'),
+  ]
+
+  const allExtensions = [
+    ...new Set([...coreExtensions, ...extensions.filter(Boolean)]),
+  ]
+  for (const extPath of allExtensions) {
+    args.push('--extension', extPath)
+  }
+
+  for (const skillPath of [...new Set(skills.filter(Boolean))]) {
+    args.push('--skill', skillPath)
+  }
 
   return args
 }
 
 const resolveChildEnv = ({
   agent,
+  home,
   socketPath,
   model,
   env = {},
   compactPercent,
   compactTokens,
+  maxContextTokens,
+  compaction = {},
+  contextRoots = [],
+  instructions = [],
 }) => {
   const activeModel = model || 'qw/qwen4-max'
   const isQwModel = String(activeModel).startsWith('qw/')
-  const parsedWindow = env.CONTEXT_WINDOW
-    ? Number(env.CONTEXT_WINDOW)
-    : undefined
-  const contextWindow =
-    Number.isFinite(parsedWindow) && parsedWindow > 0
-      ? parsedWindow
-      : isQwModel
-        ? DEFAULT_QW_CONTEXT_WINDOW
-        : undefined
+  const explicitMaxWindow = Number(
+    maxContextTokens ||
+      compaction.maxContextTokens ||
+      env.COMPACT_MAX_CONTEXT_TOKENS ||
+      env.CONTEXT_WINDOW,
+  )
+  const hasExplicitMaxWindow =
+    Number.isFinite(explicitMaxWindow) && explicitMaxWindow > 0
+  const contextWindow = hasExplicitMaxWindow
+    ? explicitMaxWindow
+    : isQwModel
+      ? DEFAULT_QW_CONTEXT_WINDOW
+      : undefined
+
   const resolvedPercent =
-    compactPercent ||
-    env.COMPACT_PERCENT ||
-    (isQwModel ? DEFAULT_QW_COMPACT_PERCENT : 60)
+    compactPercent ??
+    env.COMPACT_PERCENT ??
+    compaction.thresholdPercent ??
+    (isQwModel ? DEFAULT_QW_COMPACT_PERCENT : 80)
+
+  const resolvedTokens =
+    compactTokens ?? env.COMPACT_TOKENS ?? compaction.thresholdTokens
+
+  const explicitMode =
+    compactPercent !== undefined
+      ? 'percent'
+      : compactTokens !== undefined
+        ? 'tokens'
+        : compaction.explicitMode || undefined
 
   syncModelContextOverride({ model: activeModel, contextWindow })
   syncCompactionSettings({
@@ -116,12 +152,32 @@ const resolveChildEnv = ({
 
   return {
     ...process.env,
-    ...(isQwModel && !env.COMPACT_PERCENT
+    ...(isQwModel &&
+    !env.COMPACT_PERCENT &&
+    compaction.thresholdPercent === undefined
       ? { COMPACT_PERCENT: String(DEFAULT_QW_COMPACT_PERCENT) }
       : {}),
     ...env,
-    ...(compactPercent ? { COMPACT_PERCENT: String(compactPercent) } : {}),
-    ...(compactTokens ? { COMPACT_TOKENS: String(compactTokens) } : {}),
+    ...(resolvedPercent !== undefined
+      ? { COMPACT_PERCENT: String(resolvedPercent) }
+      : {}),
+    ...(resolvedTokens !== undefined && resolvedTokens !== null
+      ? { COMPACT_TOKENS: String(resolvedTokens) }
+      : {}),
+    ...(hasExplicitMaxWindow
+      ? { COMPACT_MAX_CONTEXT_TOKENS: String(explicitMaxWindow) }
+      : {}),
+    ...(explicitMode ? { COMPACT_EXPLICIT_MODE: explicitMode } : {}),
+    ...(compaction.preserve?.length
+      ? { PAGE_COMPACT_PRESERVE: JSON.stringify(compaction.preserve) }
+      : {}),
+    ...(home ? { PAGE_AGENT_HOME: home } : {}),
+    ...(contextRoots.length
+      ? { PAGE_CONTEXT_ROOTS: JSON.stringify(contextRoots) }
+      : {}),
+    ...(instructions.length
+      ? { PAGE_INSTRUCTIONS: JSON.stringify(instructions) }
+      : {}),
     COORD_AGENT: env.COORD_AGENT || `agent-${agent}`,
     PAGE_AGENT: agent,
     PAGE_CONTROL_SOCKET: socketPath,
@@ -130,27 +186,47 @@ const resolveChildEnv = ({
 
 const startAgentSession = async ({
   agent,
+  home,
   context,
   sessionsDir,
   agentsRoot,
   model,
   thinking,
+  skills = [],
+  extensions = [],
   env = {},
   compactPercent,
   compactTokens,
+  maxContextTokens,
+  compaction = {},
+  contextRoots = [],
+  instructions = [],
   sessionTracker,
   spawnImpl = spawn,
   fs = defaultFs,
 } = {}) => {
   const socketPath = resolveControlSocketPath({ agentsRoot, agent, env })
-  const args = buildPiArgs({ context, sessionsDir, model, thinking, fs })
+  const args = buildPiArgs({
+    context,
+    sessionsDir,
+    model,
+    thinking,
+    skills,
+    extensions,
+    fs,
+  })
   const childEnv = resolveChildEnv({
     agent,
+    home,
     socketPath,
     model,
     env,
     compactPercent,
     compactTokens,
+    maxContextTokens,
+    compaction,
+    contextRoots,
+    instructions,
   })
 
   if (sessionTracker) {

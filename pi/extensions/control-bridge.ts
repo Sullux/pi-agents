@@ -18,6 +18,14 @@ export default function (pi: ExtensionAPI) {
     },
   })
 
+  pi.events.on('page:midrun-compact-start', () => {
+    bridgeCore?.beginMidRunCompaction()
+  })
+
+  pi.events.on('page:midrun-compact-end', () => {
+    bridgeCore?.endMidRunCompaction()
+  })
+
   pi.on('session_start', async (_event, ctx) => {
     currentCtx = ctx
     const socketPath = process.env.PAGE_CONTROL_SOCKET
@@ -31,7 +39,10 @@ export default function (pi: ExtensionAPI) {
     bridgeCore = BridgeCore({
       sendUserMessage: (message: string, opts?: any) =>
         pi.sendUserMessage(message, opts),
-      abort: () => currentCtx?.abort(),
+      abort: () => {
+        pi.events.emit('page:midrun-compact-cancel', {})
+        currentCtx?.abort()
+      },
       switchSession: (sessionFile: string) => {
         setImmediate(() => {
           pi.sendUserMessage(`/page-switch-context ${sessionFile}`, {
@@ -41,6 +52,7 @@ export default function (pi: ExtensionAPI) {
       },
       getInfo: () => ({
         agent: process.env.PAGE_AGENT || '',
+        home: process.env.PAGE_AGENT_HOME || '',
         sessionId: currentCtx?.sessionManager.getSessionId() || '',
         sessionFile: currentCtx?.sessionManager.getSessionFile() || '',
         sessionName: pi.getSessionName() || '',

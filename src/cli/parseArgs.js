@@ -26,11 +26,16 @@ const parseArgs = (argv = []) => {
     'json',
     'cancel',
     'clear-queue',
+    'all',
   ])
 
   let i = 0
   while (i < args.length) {
     const item = args[i]
+    if (item === '--') {
+      positionals.push(...args.slice(i + 1))
+      break
+    }
     if (item.startsWith('--')) {
       const key = item.slice(2)
       if (key.includes('=')) {

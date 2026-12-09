@@ -13,6 +13,9 @@ const BridgeCore = ({
 } = {}) => {
   let busy = false
   let activeRun = null
+  let midRunCompacting = false
+  let externalAbort = false
+  let lastResult = null
   const queue = []
 
   const createRun = ({ id = '', op = 'tui', message = '', waiters = [] }) => ({
@@ -79,6 +82,16 @@ const BridgeCore = ({
     busy = true
   }
 
+  const beginMidRunCompaction = () => {
+    midRunCompacting = true
+    externalAbort = false
+  }
+
+  const endMidRunCompaction = () => {
+    midRunCompacting = false
+    externalAbort = false
+  }
+
   const onToolExecutionEnd = ({ toolName } = {}) => {
     if (!activeRun) return
     activeRun.hadToolUse = true
@@ -92,11 +105,18 @@ const BridgeCore = ({
   }
 
   const onAgentSettled = ({ aborted = false } = {}) => {
+    if (midRunCompacting && aborted && !externalAbort) {
+      return
+    }
     const finished = activeRun
     activeRun = null
     busy = false
+    midRunCompacting = false
+    externalAbort = false
     if (finished) {
-      resolveWaiters(finished.waiters, buildTurnResult(finished, { aborted }))
+      const result = buildTurnResult(finished, { aborted })
+      lastResult = { ...result, op: finished.op, settledAt: Date.now() }
+      resolveWaiters(finished.waiters, result)
     }
     pumpQueue()
   }
@@ -120,14 +140,22 @@ const BridgeCore = ({
   const handleStatus = () => ({
     ok: true,
     ...getInfo(),
-    busy: busy || !isIdle(),
+    busy: busy || midRunCompacting || !isIdle(),
+    midRunCompacting,
     queueDepth: queue.length,
+    queue: queue.map((item, idx) => ({
+      position: idx + 1,
+      id: item.id || null,
+      op: item.op,
+      preview: String(item.message || '').slice(0, 80),
+    })),
     activeOp: activeRun?.op || null,
+    lastResult,
   })
 
   const handleRequest = (req, respond) => {
     const { id = '', op, message = '', await: shouldAwait = false } = req || {}
-    const runBusy = busy || !isIdle()
+    const runBusy = busy || midRunCompacting || !isIdle()
 
     if (op === 'status') {
       respond(handleStatus())
@@ -205,6 +233,9 @@ const BridgeCore = ({
       const hasMessage = Boolean(String(message).trim())
 
       if (runBusy) {
+        externalAbort = true
+        const wasCompacting = midRunCompacting
+        midRunCompacting = false
         let cancelWaiter = () => {}
         if (hasMessage) {
           const item = {
@@ -230,7 +261,18 @@ const BridgeCore = ({
           })
         }
 
-        abort()
+        if (wasCompacting && activeRun && isIdle()) {
+          const finished = activeRun
+          activeRun = null
+          busy = false
+          externalAbort = false
+          const result = buildTurnResult(finished, { aborted: true })
+          lastResult = { ...result, op: finished.op, settledAt: Date.now() }
+          resolveWaiters(finished.waiters, result)
+          pumpQueue()
+        } else {
+          abort()
+        }
         if (!shouldAwait) {
           respond({
             ok: true,
@@ -286,6 +328,8 @@ const BridgeCore = ({
 
   return {
     onAgentStart,
+    beginMidRunCompaction,
+    endMidRunCompaction,
     onToolExecutionEnd,
     onTurnEnd,
     onAgentSettled,

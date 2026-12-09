@@ -23,7 +23,7 @@ const handleLoopCommand = async ({
   const [kind, agent, target] = positionals
   if (kind !== 'gh' || !agent || !target) {
     stderr(
-      'Usage: page loop gh <agent> <project-or-repo> [--cwd <path>] [--steering <msg>] [--max-cycles <n>]',
+      'Usage: page loop gh <agent> <project-or-repo> [--context "<name>"] [--cwd <path>] [--steering <msg>] [--max-cycles <n>]',
     )
     return 1
   }
@@ -47,20 +47,33 @@ const handleLoopCommand = async ({
     return 1
   }
 
+  const resolvedHome = loader.resolveAgentSettings
+    ? loader.resolveAgentSettings(agent, flags).resolved.home
+    : null
   const ws = WorkspaceManager({ fs, agentsRoot: loader.agentsRoot })
   const targetPath = flags.cwd
     ? path.resolve(flags.cwd)
-    : ws.getWorkspacePath(agent, alias)
+    : resolvedHome
+      ? path.join(resolvedHome, alias)
+      : ws.getWorkspacePath(agent, alias)
 
   if (!flags.cwd && !fs.existsSync(targetPath)) {
     stdout(`[page] Workspace not found at ${targetPath}. Cloning ${repo}...`)
-    ws.clone(agent, alias, repo)
+    if (resolvedHome && resolvedHome !== path.join(loader.agentsRoot, agent)) {
+      const customWs = WorkspaceManager({
+        fs,
+        agentsRoot: path.dirname(resolvedHome),
+      })
+      customWs.clone(path.basename(resolvedHome), alias, repo)
+    } else {
+      ws.clone(agent, alias, repo)
+    }
   } else if (!fs.existsSync(targetPath)) {
     stderr(`Error: Working directory does not exist: ${targetPath}`)
     return 1
   }
 
-  const contextName = `GitHub: ${repo}`
+  const contextName = flags.context || `GitHub: ${repo}`
   const ctxRes = contextManager.ensure(agent, contextName, { cwd: targetPath })
   if (!ctxRes.ok) {
     stderr(`Error: ${ctxRes.error}`)

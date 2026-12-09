@@ -46,6 +46,8 @@ describe('agentSession (persistent Pi launcher)', () => {
       sessionsDir: mgr.getSessionsDir('Alpha'),
       model: 'openai/gpt-5',
       thinking: 'high',
+      skills: ['/tmp/skills/coordinate'],
+      extensions: ['/tmp/ext/custom.ts'],
     })
 
     assert.ok(args.includes('--session-dir'))
@@ -53,17 +55,41 @@ describe('agentSession (persistent Pi launcher)', () => {
     assert.ok(args.includes(context.sessionFile))
     assert.ok(args.includes('--name'))
     assert.ok(args.includes('GitHub: Sullux/pi-agents'))
+    assert.ok(args.includes('--skill'))
+    assert.ok(args.includes('/tmp/skills/coordinate'))
+    assert.ok(args.includes('/tmp/ext/custom.ts'))
     const compactIdx = args.findIndex((a) => a.endsWith('auto-compact.ts'))
     const bridgeIdx = args.findIndex((a) => a.endsWith('control-bridge.ts'))
-    assert.ok(compactIdx > 0 && bridgeIdx > compactIdx)
+    const rootsIdx = args.findIndex((a) => a.endsWith('context-roots.ts'))
+    assert.ok(compactIdx > 0 && bridgeIdx > compactIdx && rootsIdx > bridgeIdx)
 
     const env = resolveChildEnv({
       agent: 'Alpha',
+      home: '/tmp/agents/Alpha',
       socketPath: '/tmp/alpha.sock',
       model: 'openai/gpt-5',
+      maxContextTokens: 512000,
+      compaction: {
+        thresholdTokens: 225000,
+        thresholdPercent: 80,
+        explicitMode: 'tokens',
+        preserve: ['Active claim #12'],
+      },
+      contextRoots: ['/tmp/agents/Alpha'],
+      instructions: ['Stay focused'],
     })
     assert.equal(env.PAGE_CONTROL_SOCKET, '/tmp/alpha.sock')
     assert.equal(env.PAGE_AGENT, 'Alpha')
+    assert.equal(env.PAGE_AGENT_HOME, '/tmp/agents/Alpha')
+    assert.equal(env.COMPACT_MAX_CONTEXT_TOKENS, '512000')
+    assert.equal(env.COMPACT_TOKENS, '225000')
+    assert.equal(env.COMPACT_EXPLICIT_MODE, 'tokens')
+    assert.equal(env.PAGE_CONTEXT_ROOTS, JSON.stringify(['/tmp/agents/Alpha']))
+    assert.equal(env.PAGE_INSTRUCTIONS, JSON.stringify(['Stay focused']))
+    assert.equal(
+      env.PAGE_COMPACT_PRESERVE,
+      JSON.stringify(['Active claim #12']),
+    )
     assert.notEqual(env.PI_AUTO_EXIT, '1')
   })
 })

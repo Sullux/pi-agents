@@ -40,13 +40,20 @@ page profiles add personal ~/agents
 page use personal
 ```
 
-### 3. Register Agents
+### 3. Register Agents (with YAML Templates)
 
-Add one or more agents to the active profile:
+Add one or more agents to the active profile using built-in (`base`, `unattended`, `gh-collaborator`) or custom YAML templates:
 
 ```bash
-page agents add Alpha --model anthropic:claude-3-5-sonnet-latest --thinking low
-page agents add Bravo --model anthropic:claude-3-5-sonnet-latest --thinking low
+page agents add Alpha --template gh-collaborator --thinking low
+page agents add Bravo --template unattended --model anthropic:claude-3-5-sonnet-latest
+```
+
+Inspect or update cascaded settings at any time:
+
+```bash
+page set Alpha thinking high
+page settings ls Alpha -a --model openai/gpt-5
 ```
 
 ### 4. Start a Persistent Agent & Drive It
@@ -124,7 +131,7 @@ page status [project]                                # Display active sessions (
 page runners                                         # Report running processes behind origin/main
 ```
 
-### Control Commands (`page steer`, `page follow`, `page interrupt`)
+### Control Commands (`page steer`, `page follow`, `page interrupt`, `page inspect`, `page last`)
 
 ```bash
 page steer <agent> "<msg>" [--await] [--context "<name>"] [--json]
@@ -135,6 +142,16 @@ page follow <agent> "<msg>" [--await] [--context "<name>"] [--json]
 
 page interrupt <agent> ["<msg>"] [--cancel|--clear-queue] [--await] [--context "<name>"] [--json]
   # Abort active run and preempt queue (default: surgical; --cancel flushes queued items)
+
+page inspect <agent> [--json]                  # Inspect live bridge status, queue depth, and last result
+page last <agent> [--json]                     # Print the last settled assistant response
+```
+
+### Settings & Templates (`page set`, `page settings ls`)
+
+```bash
+page set <agent> <key> <value>                 # Update agent YAML setting (e.g., thinking, skills +foo, compaction.thresholdTokens)
+page settings ls [<agent>] [-a] [overrides...] # Show resolved settings (or -a full inheritance & override lineage)
 ```
 
 ### Named Contexts (`page context`)

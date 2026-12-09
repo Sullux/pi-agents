@@ -1,0 +1,12 @@
+# Base runtime defaults for all page agents
+compaction:
+  thresholdTokens: 225000
+  thresholdPercent: 80
+  preserve:
+    - Key domain decisions, schema/config updates, and completed or pending tasks.
+    - Exact file paths, command outputs, symbol names, and error messages.
+skills: []
+extensions: []
+contextRoots: []
+instructions: []
+env: {}

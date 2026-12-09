@@ -98,6 +98,102 @@ const handleControlCommand = async ({
   return 0
 }
 
+const handleInspectCommand = async ({
+  positionals,
+  flags,
+  agentsRoot,
+  clientFactory = ControlClient,
+  stdout,
+  stderr,
+}) => {
+  const [agent] = positionals
+  if (!agent) {
+    stderr('Usage: page inspect <agent> [--json]')
+    return 1
+  }
+  const socketPath = resolveControlSocketPath({ agentsRoot, agent })
+  const client = clientFactory({ socketPath })
+  let res
+  try {
+    res = await client.request({ op: 'status' })
+  } catch (err) {
+    stderr(`Error: ${err.message}`)
+    return 1
+  }
+  if (!res?.ok) {
+    stderr(`Error: ${res?.error || 'Failed to inspect agent.'}`)
+    return 1
+  }
+  if (flags.json) {
+    stdout(JSON.stringify(res, null, 2))
+    return 0
+  }
+  const lines = [
+    `Agent: ${res.agent || agent}`,
+    `Home: ${res.home || '(unset)'}`,
+    `Context: ${res.sessionName || '(unnamed)'}`,
+    `Session ID: ${res.sessionId || '(unknown)'}`,
+    `CWD: ${res.cwd || '(unknown)'}`,
+    `Busy: ${res.busy ? 'yes' : 'no'}${res.activeOp ? ` (${res.activeOp})` : ''}`,
+    `Queue Depth: ${res.queueDepth ?? 0}`,
+  ]
+  if (Array.isArray(res.queue) && res.queue.length) {
+    for (const q of res.queue) {
+      lines.push(`  #${q.position} [${q.op}] ${q.preview}`)
+    }
+  }
+  if (res.lastResult) {
+    lines.push(
+      `Last Turn: ok=${res.lastResult.ok} aborted=${res.lastResult.aborted} tools=${res.lastResult.hadToolUse} edit=${res.lastResult.hadEdit}`,
+    )
+    if (res.lastResult.assistantText) {
+      lines.push(`Last Response:\n${res.lastResult.assistantText}`)
+    }
+  }
+  stdout(lines.join('\n'))
+  return 0
+}
+
+const handleLastCommand = async ({
+  positionals,
+  flags,
+  agentsRoot,
+  clientFactory = ControlClient,
+  stdout,
+  stderr,
+}) => {
+  const [agent] = positionals
+  if (!agent) {
+    stderr('Usage: page last <agent> [--json]')
+    return 1
+  }
+  const socketPath = resolveControlSocketPath({ agentsRoot, agent })
+  const client = clientFactory({ socketPath })
+  let res
+  try {
+    res = await client.request({ op: 'status' })
+  } catch (err) {
+    stderr(`Error: ${err.message}`)
+    return 1
+  }
+  if (!res?.ok) {
+    stderr(`Error: ${res?.error || 'Failed to query agent.'}`)
+    return 1
+  }
+  if (flags.json) {
+    stdout(JSON.stringify(res.lastResult || null, null, 2))
+    return 0
+  }
+  if (!res.lastResult) {
+    stdout(`No settled turns recorded yet for '${agent}'.`)
+    return 0
+  }
+  stdout(res.lastResult.assistantText || '(empty response)')
+  return 0
+}
+
 module.exports = {
   handleControlCommand,
+  handleInspectCommand,
+  handleLastCommand,
 }

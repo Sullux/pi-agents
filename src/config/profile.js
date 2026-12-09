@@ -77,6 +77,8 @@ const ProfileManager = ({
     options = {},
   ) => {
     const pageDir = path.join(targetPath, '.page')
+    const templatesDir = path.join(pageDir, 'templates')
+    const agentsDir = path.join(pageDir, 'agents')
     const skillScriptsDir = path.join(
       targetPath,
       '.agents',
@@ -87,6 +89,8 @@ const ProfileManager = ({
 
     if (fs.mkdirSync) {
       fs.mkdirSync(pageDir, { recursive: true })
+      fs.mkdirSync(templatesDir, { recursive: true })
+      fs.mkdirSync(agentsDir, { recursive: true })
       fs.mkdirSync(skillScriptsDir, { recursive: true })
     }
 

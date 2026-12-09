@@ -4,70 +4,75 @@ import {
   convertToLlm,
   serializeConversation,
 } from '@earendil-works/pi-coding-agent'
-
-const resolveThresholdPercent = (
-  modelId: string = '',
-  defaultPercent: number = 16,
-  provider: string = '',
-): number => {
-  if (process.env.COMPACT_MODEL_OVERRIDES) {
-    try {
-      const overrides = JSON.parse(process.env.COMPACT_MODEL_OVERRIDES)
-      for (const [key, val] of Object.entries(overrides)) {
-        if (modelId.toLowerCase().includes(key.toLowerCase())) {
-          return Number(val)
-        }
-      }
-    } catch {}
-  }
-
-  const sanitized = modelId.toUpperCase().replace(/[^A-Z0-9]/g, '_')
-  const exact = process.env[`COMPACT_PERCENT_${sanitized}`]
-  if (exact) return Number(exact)
-
-  for (const [envKey, envVal] of Object.entries(process.env)) {
-    if (
-      envKey.startsWith('COMPACT_PERCENT_') &&
-      envKey !== 'COMPACT_PERCENT_TOKENS'
-    ) {
-      const suffix = envKey
-        .replace('COMPACT_PERCENT_', '')
-        .toLowerCase()
-        .replace(/_/g, '')
-      const cleanModel = modelId.toLowerCase().replace(/[^a-z0-9]/g, '')
-      if (cleanModel.includes(suffix)) {
-        return Number(envVal)
-      }
-    }
-  }
-
-  return Number(
-    process.env.PI_COMPACT_PERCENT ||
-      process.env.COMPACT_PERCENT ||
-      (provider === 'qw' ? 20 : defaultPercent),
-  )
-}
+import {
+  buildCompactionSummaryPrompt,
+  isMidRunToolTurn,
+  parsePreserveList,
+  resolveCompactionPolicy,
+  shouldTriggerCompaction,
+} from '../../src/runtime/compactionPolicy'
 
 export default function (pi: ExtensionAPI) {
-  // 1. Session start: announce active context window and compaction threshold
-  pi.on('session_start', async (_event, ctx) => {
-    const usage = ctx.getContextUsage()
-    const modelId = ctx.model?.id || ''
-    const thresholdPercent = resolveThresholdPercent(
-      modelId,
-      60,
-      ctx.model?.provider || '',
-    )
-    const window = usage?.contextWindow || ctx.model?.contextWindow || 0
-    const msg = `[auto-compact] Context monitor active: model=${ctx.model?.provider || 'default'}/${modelId}, window=${window} tokens, threshold=${thresholdPercent}%`
-    if (ctx.hasUI) {
-      ctx.ui.notify(msg, 'info')
-    } else {
-      console.log(msg)
+  let midRunCompacting = false
+  let midRunCancelled = false
+
+  pi.events.on('page:midrun-compact-cancel', () => {
+    if (midRunCompacting) {
+      midRunCancelled = true
     }
   })
 
-  // 2. Hook into Pi's compaction engine: generate summary with reasoning disabled to prevent hitting token caps
+  const notify = (
+    ctx: any,
+    msg: string,
+    level: 'info' | 'warning' | 'error' = 'info',
+  ) => {
+    if (ctx?.hasUI) {
+      ctx.ui.notify(msg, level)
+    } else if (level === 'error') {
+      console.error(msg)
+    } else if (level === 'warning') {
+      console.warn(msg)
+    } else {
+      console.log(msg)
+    }
+  }
+
+  const getPolicy = (ctx: any) => {
+    const usage = ctx.getContextUsage()
+    const modelId = ctx.model?.id || ''
+    const provider = ctx.model?.provider || ''
+    const reportedWindow = usage?.contextWindow || ctx.model?.contextWindow || 0
+    return {
+      usage,
+      modelId,
+      provider,
+      policy: resolveCompactionPolicy({
+        env: process.env,
+        modelId,
+        provider,
+        reportedWindow,
+      }),
+    }
+  }
+
+  // 1. Session start: announce active context window and resolved compaction limit
+  pi.on('session_start', async (_event, ctx) => {
+    const { modelId, provider, policy } = getPolicy(ctx)
+    const limitLabel = Number.isFinite(policy.effectiveLimitTokens)
+      ? `${policy.effectiveLimitTokens} tokens`
+      : `${policy.thresholdPercent}%`
+    const windowLabel = policy.maxContextTokens
+      ? `${policy.effectiveWindow} (capped from ${ctx.getContextUsage()?.contextWindow || ctx.model?.contextWindow || 0})`
+      : `${policy.effectiveWindow}`
+    notify(
+      ctx,
+      `[auto-compact] Context monitor active: model=${provider || 'default'}/${modelId}, window=${windowLabel}, trigger=${limitLabel} (mode=${policy.explicitMode})`,
+      'info',
+    )
+  })
+
+  // 2. Custom compaction summary preserving generalized state + capability-specific bullets
   pi.on('session_before_compact', async (event, ctx) => {
     const { preparation, signal } = event
     const {
@@ -85,56 +90,24 @@ export default function (pi: ExtensionAPI) {
     const reason = (event as any).reason || 'threshold'
     const isMidTurn =
       Boolean(preparation?.isSplitTurn) ||
+      midRunCompacting ||
       reason === 'threshold' ||
       reason === 'overflow'
-    const msg = `[auto-compact] Compacting context ${isMidTurn ? 'mid-turn ' : ''}(reason: ${reason}) and preserving state...`
-    if (ctx.hasUI) {
-      ctx.ui.notify(msg, 'info')
-    } else {
-      console.log(msg)
-    }
+    notify(
+      ctx,
+      `[auto-compact] Compacting context ${isMidTurn ? 'mid-turn ' : ''}(reason: ${reason}) and preserving state...`,
+      'info',
+    )
 
     try {
       const allMessages = [...messagesToSummarize, ...turnPrefixMessages]
       const conversationText = serializeConversation(convertToLlm(allMessages))
-      const previousContext = previousSummary
-        ? `\n\nPrevious session summary for context:\n${previousSummary}`
-        : ''
-
-      const prompt = `You are a concise conversation summarizer. Create a structured context checkpoint summary of this conversation.
-
-PRESERVE:
-1. Active GitHub coordinate claim status, claimed issue numbers, workstream labels, and branch names.
-2. Key domain decisions, entity schema updates, and completed/pending implementation tasks.
-3. Any active PR numbers, unresolved reviewer comments, or blockers.
-4. Exact file paths, function names, and error messages.
-
-Use this format:
-## Goal
-[What is the user trying to accomplish?]
-
-## Claims & PRs
-- [Active claim, issue #, branch name, PR #]
-
-## Progress
-### Done
-- [x] [Completed tasks]
-### In Progress
-- [ ] [Current work]
-### Blocked
-- [Blockers, if any]
-
-## Key Decisions
-- **[Decision]**: [Brief rationale]
-
-## Next Steps
-1. [Next actions]
-
-${previousContext}
-
-<conversation>
-${conversationText}
-</conversation>`
+      const preserveItems = parsePreserveList(process.env.PAGE_COMPACT_PRESERVE)
+      const prompt = buildCompactionSummaryPrompt({
+        conversationText,
+        previousSummary: previousSummary || '',
+        preserveItems,
+      })
 
       // Turn off reasoning for summarization to avoid burning completion tokens on thinking
       const summarizerModel = { ...ctx.model, reasoning: false }
@@ -176,91 +149,127 @@ ${conversationText}
         },
       }
     } catch (err: any) {
-      const errMsg = `[auto-compact] Custom summarization failed: ${err?.message || err}. Falling back to default.`
-      if (ctx.hasUI) {
-        ctx.ui.notify(errMsg, 'warning')
-      } else {
-        console.warn(errMsg)
-      }
+      notify(
+        ctx,
+        `[auto-compact] Custom summarization failed: ${err?.message || err}. Falling back to default.`,
+        'warning',
+      )
     }
   })
 
-  // 2. Intercept settlement: check context usage, force and await compaction before exiting
-  pi.on('agent_settled', async (_event, ctx) => {
-    const usage = ctx.getContextUsage()
-    const percent = usage?.percent ?? 0
+  // 3. Mid-run compaction at natural turn_end boundaries when tool work continues
+  pi.on('turn_end', async (event, ctx) => {
+    if (midRunCompacting || !isMidRunToolTurn(event?.message)) return
+
+    const { usage, modelId, policy } = getPolicy(ctx)
     const tokens = usage?.tokens ?? 0
-    const modelId = ctx.model?.id || ''
+    const percent = usage?.percent ?? 0
 
-    const thresholdPercent = resolveThresholdPercent(
-      modelId,
-      16,
-      ctx.model?.provider || '',
+    if (!shouldTriggerCompaction({ tokens, percent, policy })) return
+
+    midRunCompacting = true
+    midRunCancelled = false
+    pi.events.emit('page:midrun-compact-start', {})
+    notify(
+      ctx,
+      `[auto-compact] Mid-run context at ${tokens} tokens (limit ${policy.effectiveLimitTokens}, model: ${modelId || 'default'}). Compacting and resuming...`,
+      'warning',
     )
-    const thresholdTokens =
-      process.env.PI_COMPACT_TOKENS || process.env.COMPACT_TOKENS
-        ? Number(process.env.PI_COMPACT_TOKENS || process.env.COMPACT_TOKENS)
-        : Infinity
 
-    // Threshold: defaults to <= 16% on 1M models, or model-specific override
-    if (
-      percent > thresholdPercent ||
-      (thresholdTokens !== Infinity && tokens > thresholdTokens)
-    ) {
-      const tokenMsg =
-        thresholdTokens !== Infinity ? ` / ${thresholdTokens} tokens` : ''
-      const msg = `[auto-compact] Context at ${percent.toFixed(1)}% (${tokens} tokens, model: ${modelId || 'default'}) exceeds ${thresholdPercent}%${tokenMsg} threshold. Forcing compaction...`
-      if (ctx.hasUI) {
-        ctx.ui.notify(msg, 'warning')
-      } else {
-        console.log(msg)
+    await new Promise<void>((resolve) => {
+      let settled = false
+      const finish = (ok: boolean, msg: string) => {
+        if (settled) return
+        settled = true
+        const wasCancelled = midRunCancelled
+        midRunCompacting = false
+        midRunCancelled = false
+        pi.events.emit('page:midrun-compact-end', {})
+        notify(ctx, msg, ok ? 'info' : 'warning')
+        if (!wasCancelled) {
+          setImmediate(() => {
+            pi.sendUserMessage(
+              'Context was compacted mid-task. Continue from your recent kept context and summary to complete the task.',
+            )
+          })
+        }
+        resolve()
       }
+
+      ctx.compact({
+        onComplete: () => {
+          const after = ctx.getContextUsage()
+          finish(
+            true,
+            `[auto-compact] Mid-run compaction completed (${after?.tokens ?? '?'} tokens). Resuming task...`,
+          )
+        },
+        onError: (err) => {
+          finish(
+            false,
+            `[auto-compact] Mid-run compaction failed (${err.message}). Resuming task...`,
+          )
+        },
+      })
+    })
+  })
+
+  // 4. Post-settlement compaction check before settling / exiting
+  pi.on('agent_settled', async (_event, ctx) => {
+    if (midRunCompacting) return
+
+    const { usage, modelId, policy } = getPolicy(ctx)
+    const tokens = usage?.tokens ?? 0
+    const percent = usage?.percent ?? 0
+
+    if (shouldTriggerCompaction({ tokens, percent, policy })) {
+      notify(
+        ctx,
+        `[auto-compact] Context at ${tokens} tokens (${percent.toFixed(1)}%, model: ${modelId || 'default'}) exceeds limit (${policy.effectiveLimitTokens} tokens). Compacting...`,
+        'warning',
+      )
 
       await new Promise<void>((resolve) => {
         ctx.compact({
           onComplete: () => {
             const after = ctx.getContextUsage()
-            const postMsg = `[auto-compact] Compaction completed successfully. Context reduced to ${after?.percent?.toFixed(1) ?? '?'}%.`
-            if (ctx.hasUI) {
-              ctx.ui.notify(postMsg, 'info')
-            } else {
-              console.log(postMsg)
-            }
+            notify(
+              ctx,
+              `[auto-compact] Compaction completed successfully. Context reduced to ${after?.tokens ?? '?'} tokens (${after?.percent?.toFixed(1) ?? '?'}%).`,
+              'info',
+            )
             resolve()
           },
           onError: (err) => {
-            const errMsg = `[auto-compact] Compaction failed: ${err.message}`
-            if (ctx.hasUI) {
-              ctx.ui.notify(errMsg, 'error')
-            } else {
-              console.error(errMsg)
-            }
-            resolve() // resolve anyway to avoid hanging indefinitely
+            notify(
+              ctx,
+              `[auto-compact] Compaction failed: ${err.message}`,
+              'error',
+            )
+            resolve()
           },
         })
       })
     }
 
-    // If running under autonomous orchestration, cleanly shutdown after compaction is verified
     if (process.env.PI_AUTO_EXIT === '1') {
-      if (ctx.hasUI) {
-        ctx.ui.notify(
-          '[orchestrator] Turn settled and context verified. Closing TUI for next cycle...',
-          'info',
-        )
-      }
+      notify(
+        ctx,
+        '[orchestrator] Turn settled and context verified. Closing TUI for next cycle...',
+        'info',
+      )
       ctx.shutdown()
     }
   })
 
-  // 3. User diagnostic command to inspect context percentage on demand
+  // 5. Diagnostic command to inspect current usage vs policy
   pi.registerCommand('check-context', {
-    description: 'Check current context usage percentage and tokens',
+    description: 'Check current context usage and active compaction threshold',
     handler: async (_args, ctx) => {
-      const usage = ctx.getContextUsage()
+      const { usage, policy } = getPolicy(ctx)
       const percent = usage?.percent ?? 0
       ctx.ui.notify(
-        `Current context: ${percent.toFixed(1)}% (${usage?.tokens ?? 0} tokens)`,
+        `Current context: ${usage?.tokens ?? 0} tokens (${percent.toFixed(1)}%), trigger=${policy.effectiveLimitTokens} tokens (window=${policy.effectiveWindow})`,
         'info',
       )
     },

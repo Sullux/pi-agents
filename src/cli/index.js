@@ -20,9 +20,15 @@ const { RunnerCurrency } = require('./runner-currency')
 const { classifyLiveness } = require('../runner/liveness')
 const { restartGuidance } = require('./restart-guidance')
 const { handleContextCommand } = require('./context')
-const { handleControlCommand } = require('./control')
+const {
+  handleControlCommand,
+  handleInspectCommand,
+  handleLastCommand,
+} = require('./control')
 const { handleStartCommand } = require('./start')
 const { handleLoopCommand } = require('./loop')
+const { handleSetCommand, handleSettingsCommand } = require('./settings')
+const { normalizeCliFlags } = require('../config/settings')
 
 // #154: the mutating verbs' help lines used to hand-copy the USAGE signatures, and one
 // had already drifted (`release` printed `[--reason]` with no placeholder while errors
@@ -67,6 +73,12 @@ Control Commands:
   steer <agent> "<msg>"              Steer active turn mid-flight (--await, --context, --json)
   follow <agent> "<msg>"             Queue sequential follow-up turn (--await, --context, --json)
   interrupt <agent> ["<msg>"]        Abort active turn & preempt (--cancel, --await, --context, --json)
+  inspect <agent> [--json]           Inspect live bridge status, queue, and last response
+  last <agent> [--json]              Print the last settled assistant response
+
+Settings & Templates:
+  set <agent> <key> <value>          Update an agent YAML setting
+  settings ls [<agent>] [-a]         Show resolved settings (or -a full override lineage)
 
 Context Commands:
   context list <agent>               List named contexts for an agent
@@ -92,8 +104,8 @@ Project Commands:
 
 Agent Commands:
   agents list                        List registered agents
-  agents add <name> [--model <m>]    Register an agent
-  agents show <name>                 Show agent details
+  agents add <name> [--template <t>] Register an agent (--model, --thinking, --home)
+  agents show <name>                 Show agent details and resolved settings
 
 Coordination Commands:
   coord board [--repo <r>]           Display coordination board
@@ -293,19 +305,29 @@ const Cli = ({
       if (sub === 'add') {
         const [, name] = positionals
         if (!name) {
-          stderr('Usage: page agents add <name>')
+          stderr(
+            'Usage: page agents add <name> [--template <t>] [--model <m>] [--thinking <t>] [--home <path>]',
+          )
           return 1
         }
-        const sys = loader.getSystemConfig()
-        loader.agent.save(name, {
-          model: flags.model || sys.defaultModel,
-          thinking: flags.thinking || sys.defaultThinking,
+        const overrides = normalizeCliFlags(flags)
+        const agentPayload = {
+          ...overrides,
           env: {},
-        })
+        }
+        loader.agent.save(name, agentPayload)
+
+        const resolvedHome = loader.resolveAgentSettings
+          ? loader.resolveAgentSettings(name, flags).resolved.home
+          : null
+        const fsImpl = require('node:fs')
+        if (resolvedHome && !fsImpl.existsSync(resolvedHome)) {
+          fsImpl.mkdirSync(resolvedHome, { recursive: true })
+        }
 
         const projects = loader.project.list()
         const ws = WorkspaceManager({
-          fs: require('node:fs'),
+          fs: fsImpl,
           agentsRoot: loader.agentsRoot,
         })
         for (const pr of projects) {
@@ -322,7 +344,13 @@ const Cli = ({
           stderr(`Agent '${name}' not found.`)
           return 1
         }
-        stdout(JSON.stringify(ag, null, 2))
+        const payload = loader.resolveAgentSettings
+          ? {
+              raw: ag,
+              resolved: loader.resolveAgentSettings(name, flags).resolved,
+            }
+          : ag
+        stdout(JSON.stringify(payload, null, 2))
         return 0
       }
     }
@@ -401,6 +429,47 @@ const Cli = ({
         contextManager,
         agentsRoot: loader.agentsRoot,
         clientFactory: controlClientFactory,
+        stdout,
+        stderr,
+      })
+    }
+
+    if (command === 'inspect') {
+      return handleInspectCommand({
+        positionals,
+        flags,
+        agentsRoot: loader.agentsRoot,
+        clientFactory: controlClientFactory,
+        stdout,
+        stderr,
+      })
+    }
+
+    if (command === 'last') {
+      return handleLastCommand({
+        positionals,
+        flags,
+        agentsRoot: loader.agentsRoot,
+        clientFactory: controlClientFactory,
+        stdout,
+        stderr,
+      })
+    }
+
+    if (command === 'set') {
+      return handleSetCommand({
+        positionals,
+        loader,
+        stdout,
+        stderr,
+      })
+    }
+
+    if (command === 'settings') {
+      return handleSettingsCommand({
+        positionals,
+        flags,
+        loader,
         stdout,
         stderr,
       })

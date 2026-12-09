@@ -1,0 +1,4 @@
+extends: base
+instructions:
+  - Operate autonomously and persist through multi-step tasks cleanly without leaving broken intermediate state.
+  - Keep work scoped to the active context and working directory unless explicitly directed otherwise.
