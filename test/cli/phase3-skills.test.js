@@ -30,7 +30,7 @@ describe('Phase 3 Step 1: page skills & core decoupling', () => {
 
     // 1. Install all bundled skills globally (-g --all)
     assert.equal(runSkills(['skills', 'install', '--all', '-g']), 0)
-    for (const skillName of ['coordinate', 'memory', 'timer']) {
+    for (const skillName of ['coordinate', 'email', 'memory', 'timer']) {
       const globalLink = path.join(homeDir, '.agents', 'skills', skillName)
       assert.ok(fs.lstatSync(globalLink).isSymbolicLink())
       assert.equal(
@@ -59,6 +59,7 @@ describe('Phase 3 Step 1: page skills & core decoupling', () => {
     assert.equal(runSkills(['skills', 'list', '--agent', 'Alpha', '--json']), 0)
     const listed = JSON.parse(out[0])
     assert.ok(listed.bundled.some((s) => s.name === 'coordinate'))
+    assert.ok(listed.bundled.some((s) => s.name === 'email'))
     assert.ok(listed.bundled.some((s) => s.name === 'timer'))
     assert.ok(listed.bundled.some((s) => s.name === 'memory'))
     assert.ok(listed.installed.global.some((s) => s.name === 'coordinate'))

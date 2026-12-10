@@ -2,10 +2,29 @@
 # yarn lockfile v1
 
 
+"@sullux/email-client@^1.1.0":
+  version "1.1.0"
+  resolved "https://registry.yarnpkg.com/@sullux/email-client/-/email-client-1.1.0.tgz#2febf1264020834342c0e3f1fc855b4d39aaac0f"
+  integrity sha512-v8BxtC/l7xO2nPR3zOZGzwubopq9R/TAyhZVkuZZTnIx/N9dT1ixvtWv/K7i210XPFbKCsRIlinBchIIWkadDA==
+  dependencies:
+    "@sullux/markdown-html" "^2.0.6"
+
 "@sullux/event-engine@^1.0.3":
   version "1.0.3"
   resolved "https://registry.yarnpkg.com/@sullux/event-engine/-/event-engine-1.0.3.tgz#d8dc42760b5d3c577b5ece7d21ec1b8ae110bc3e"
   integrity sha512-n7hrxb3HS22nt6IDt1C8muwCmTaPPYwF26jAMX5EJ3L7h7J2D104pVuXIM97mWxv8xXj4a5gmsccMzTy3J0jWQ==
+
+"@sullux/markdown-compiler@^2.0.5":
+  version "2.0.5"
+  resolved "https://registry.yarnpkg.com/@sullux/markdown-compiler/-/markdown-compiler-2.0.5.tgz#7b2f814e0406966314542df29f37a80d2e11d7d3"
+  integrity sha512-UeqQ6NeG9g9eG9KjLzLoOBOZAIxmCAJ4z1TTgoX4fUBtjeJR+TKnQgKyeObIQjzSGdUEWJipNNGSbQYc1L7xGw==
+
+"@sullux/markdown-html@^2.0.6":
+  version "2.0.6"
+  resolved "https://registry.yarnpkg.com/@sullux/markdown-html/-/markdown-html-2.0.6.tgz#264a2925cc9e1868da360bd602bf189a35875820"
+  integrity sha512-QZetjEx1u7oSfFroV2n33hWJ6bW/s0BthCIIH7n24brMiiojBwUacg2Taj3IF+l7m9DhQIAIDDshEw7Gdg4zuw==
+  dependencies:
+    "@sullux/markdown-compiler" "^2.0.5"
 
 prettier@3.9.6:
   version "3.9.6"

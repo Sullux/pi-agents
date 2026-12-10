@@ -1,0 +1,11 @@
+{
+  "name": "@sullux/page-skill-email",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Event-sourced IMAP/SMTP email archive, triage router, and draft bridge for Pi agents",
+  "dependencies": {
+    "@sullux/email-client": "^1.1.0",
+    "@sullux/event-engine": "^1.0.3",
+    "yaml": "^2.9.1"
+  }
+}
