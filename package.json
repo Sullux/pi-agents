@@ -48,6 +48,8 @@
   "dependencies": {
     "@sullux/email-client": "^1.1.0",
     "@sullux/event-engine": "^1.0.3",
+    "@sullux/event-engine-api-plugin": "^1.0.0",
+    "@sullux/event-engine-daemon": "^1.0.3",
     "yaml": "^2.9.1"
   }
 }

@@ -90,7 +90,7 @@ page interrupt Alpha --await "Stop current work and check git status"
 page interrupt Alpha --cancel "Stand down"
 ```
 
-### 5. Use Bundled Skill Packs (`coordinate`, `timer`, `memory`, `email`)
+### 5. Use Bundled Skill Packs (`coordinate`, `timer`, `memory`, `email`, `events`)
 
 Skills are self-contained under `skills/` (and also installable standalone via `npx skills add Sullux/pi-agents --skill <name>`):
 
@@ -111,6 +111,11 @@ node ~/.agents/skills/memory/scripts/memory.js search "deploy" --key anchor-id -
 
 # Watch IMAP email (or coms.db), isolate untrusted triage, search FTS5 archive, and create native Drafts
 node ~/.agents/skills/email/scripts/email.js watch --agent Alpha
+
+# Emit, query, and subscribe agents to profile-scoped UDS/SSE events
+node ~/.agents/skills/events/scripts/events.js daemon start
+node ~/.agents/skills/events/scripts/events.js hooks add --id alpha-msg --type message.sent@1.0.0 --where to=Alpha --follow Alpha
+node ~/.agents/skills/events/scripts/events.js router start
 ```
 
 To check on active agents or stop one remotely:

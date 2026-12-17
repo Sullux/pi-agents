@@ -1,0 +1,320 @@
+const { describe, it } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { loadEventsConfig } = require('../../skills/events/lib/config')
+const { buildEventPredicate } = require('../../skills/events/lib/predicate')
+const { EventsClient } = require('../../skills/events/lib/client')
+const { runDaemonForeground } = require('../../skills/events/lib/daemonManager')
+const {
+  dispatchHookEvent,
+  formatEventEnvelope,
+  startHookStreams,
+} = require('../../skills/events/lib/hooks')
+const { EventsCli } = require('../../skills/events/lib/cli')
+
+describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, federation)', () => {
+  it('resolves profile-scoped events home for active profile isolation', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-events-prof-'))
+    const homeDir = path.join(tmp, 'home')
+    const cfgDir = path.join(homeDir, '.config', 'page')
+    fs.mkdirSync(cfgDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(cfgDir, 'config.json'),
+      JSON.stringify({ activeProfile: 'work' }),
+    )
+    fs.writeFileSync(
+      path.join(cfgDir, 'profiles.json'),
+      JSON.stringify({
+        personal: { path: path.join(tmp, 'personal') },
+        work: { path: path.join(tmp, 'work') },
+      }),
+    )
+
+    try {
+      const workCfg = loadEventsConfig({ homeDir, env: {} })
+      assert.equal(
+        workCfg.eventsHome,
+        path.join(tmp, 'work', '.page', 'events'),
+      )
+      assert.equal(
+        workCfg.endpoint,
+        `unix://${path.join(tmp, 'work', '.page', 'events', 'events.sock')}`,
+      )
+
+      const personalCfg = loadEventsConfig({
+        homeDir,
+        profileFlag: 'personal',
+        env: {},
+      })
+      assert.equal(
+        personalCfg.eventsHome,
+        path.join(tmp, 'personal', '.page', 'events'),
+      )
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('builds predicates with version, glob matching, and payload filters', () => {
+    const pred = buildEventPredicate({
+      type: 'message.sent@1.0.0',
+      where: ['to=Alpha', 'priority=1'],
+    })
+    assert.deepEqual(pred, {
+      every: [
+        { '.type': 'message.sent' },
+        { '.version': '1.0.0' },
+        { '.payload.to': 'Alpha' },
+        { '.payload.priority': 1 },
+      ],
+    })
+
+    const globPred = buildEventPredicate({ type: 'email.*' })
+    assert.deepEqual(globPred, { '.type': { match: 'email.*' } })
+  })
+
+  it('runs UDS daemon, streams live SSE with from=now default, and dispatches structured YAML page follow', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-events-uds-'))
+    const config = loadEventsConfig({ dirFlag: tmp, env: {} })
+    const { stop } = await runDaemonForeground({ config })
+    const client = EventsClient({ endpoint: config.endpoint })
+    const dispatched = []
+
+    try {
+      const health = await client.health()
+      assert.equal(health.ok, true)
+
+      // Pre-existing historical event must NOT flood a default from=now subscription
+      await client.emit({
+        type: 'message.sent',
+        version: '1.0.0',
+        payload: { from: 'Gamma', to: 'Alpha', body: 'Old history' },
+      })
+
+      const received = []
+      const streams = startHookStreams({
+        hooks: [
+          {
+            id: 'alpha-inbox',
+            type: 'message.sent@1.0.0',
+            where: ['to=Alpha'],
+            from: 'now',
+            follow: 'Alpha',
+            context: 'Messages: {{payload.from}}',
+          },
+        ],
+        client,
+        pageBin: 'page',
+        execImpl: async (bin, args) => {
+          dispatched.push({ bin, args })
+          received.push(args)
+          return { exitCode: 0, stdout: '', stderr: '' }
+        },
+      })
+
+      // Give SSE subscription a moment to open
+      await new Promise((r) => setTimeout(r, 80))
+
+      // Non-matching recipient should be filtered out
+      await client.emit({
+        type: 'message.sent',
+        version: '1.0.0',
+        payload: { from: 'Beta', to: 'OtherAgent', body: 'Not for Alpha' },
+      })
+
+      // Matching event arrives immediately
+      await client.emit({
+        type: 'message.sent',
+        version: '1.0.0',
+        deduplicationId: 'msg-alpha-1',
+        payload: {
+          from: 'Beta',
+          to: 'Alpha',
+          kind: 'handoff',
+          body: 'PR #42 ready',
+        },
+      })
+
+      const deadline = Date.now() + 2000
+      while (received.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      streams.close()
+
+      assert.equal(dispatched.length, 1)
+      assert.equal(dispatched[0].bin, 'page')
+      assert.deepEqual(dispatched[0].args.slice(0, 4), [
+        'follow',
+        'Alpha',
+        '--context',
+        'Messages: Beta',
+      ])
+      assert.ok(dispatched[0].args[4].includes('[EVENT message.sent@1.0.0]'))
+      assert.ok(dispatched[0].args[4].includes('PR #42 ready'))
+
+      // Query returns both historical and live events cleanly
+      const qRes = await client.query({
+        predicate: buildEventPredicate({
+          type: 'message.sent',
+          where: ['to=Alpha'],
+        }),
+      })
+      assert.equal(qRes.events.length, 2)
+    } finally {
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('supports TCP + Bearer auth federation and deduplicates forwarded cycles', async () => {
+    const tmpA = fs.mkdtempSync(path.join(os.tmpdir(), 'page-ev-a-'))
+    const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'page-ev-b-'))
+    const cfgA = loadEventsConfig({ dirFlag: tmpA, env: {} })
+    const cfgB = loadEventsConfig({ dirFlag: tmpB, env: {} })
+
+    const daemonA = await runDaemonForeground({ config: cfgA })
+    const daemonB = await runDaemonForeground({
+      config: cfgB,
+      host: '127.0.0.1',
+      port: 0,
+      token: 'secret-b',
+    })
+
+    const tcpPortB = daemonB.apiPlugin.getServer().getAddresses().tcp.port
+    const tcpEndpointB = `http://127.0.0.1:${tcpPortB}`
+
+    const clientA = EventsClient({ endpoint: cfgA.endpoint })
+    const clientBNoAuth = EventsClient({ endpoint: tcpEndpointB })
+    const clientBAuth = EventsClient({
+      endpoint: tcpEndpointB,
+      token: 'secret-b',
+    })
+
+    try {
+      await assert.rejects(() => clientBNoAuth.health(), {
+        statusCode: 401,
+        message: /Unauthorized/,
+      })
+      assert.equal((await clientBAuth.health()).ok, true)
+
+      const fwdHook = {
+        id: 'fwd-to-b',
+        forward: tcpEndpointB,
+        forwardToken: 'secret-b',
+      }
+      const receiptA = await clientA.emit({
+        type: 'email.allowed',
+        payload: { from: 'nat@sullux.com', subject: 'Hello' },
+      })
+      const qA = await clientA.query({ type: 'email.allowed', limit: 1 })
+      assert.equal(qA.events.length, 1)
+      const fwd1 = await dispatchHookEvent({
+        hook: fwdHook,
+        event: qA.events[0],
+      })
+      assert.equal(fwd1.action, 'forward')
+      assert.equal(fwd1.status, 'processed')
+
+      // Re-forwarding the same event id is idempotently deduplicated
+      const fwd2 = await dispatchHookEvent({
+        hook: fwdHook,
+        event: qA.events[0],
+      })
+      assert.equal(fwd2.status, 'duplicate')
+
+      const qB = await clientBAuth.query({ type: 'email.allowed', limit: 10 })
+      assert.equal(qB.events.length, 1)
+      assert.equal(qB.events[0].payload.from, 'nat@sullux.com')
+      assert.ok(receiptA.id)
+    } finally {
+      await daemonA.stop()
+      await daemonB.stop()
+      fs.rmSync(tmpA, { recursive: true, force: true })
+      fs.rmSync(tmpB, { recursive: true, force: true })
+    }
+  })
+
+  it('EventsCli handles hooks CRUD, emit, query, and subscribe --once', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-ev-cli-'))
+    const cfg = loadEventsConfig({ dirFlag: tmp, env: {} })
+    const { stop } = await runDaemonForeground({ config: cfg })
+    const out = []
+    const followed = []
+
+    const cli = EventsCli({
+      env: { ...process.env, PAGE_EVENTS_HOME: tmp },
+      stdout: (s) => out.push(s),
+      execImpl: async (bin, args) => {
+        followed.push({ bin, args })
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    })
+
+    try {
+      await cli.run([
+        'hooks',
+        'add',
+        '--id',
+        'beta-alerts',
+        '--type',
+        'alert.raised',
+        '--follow',
+        'Beta',
+        '--context',
+        'Alerts',
+      ])
+      out.length = 0
+      await cli.run(['hooks', 'list', '--json'])
+      const hooks = JSON.parse(out.join(''))
+      assert.equal(hooks.length, 1)
+      assert.equal(hooks[0].id, 'beta-alerts')
+
+      // Start subscribe --once in background, then emit matching event
+      const subPromise = cli.run([
+        'subscribe',
+        '--type',
+        'message.sent@1.0.0',
+        '--where',
+        'to=Alpha',
+        '--follow',
+        'Alpha',
+        '--once',
+        '--no-autostart',
+      ])
+      await new Promise((r) => setTimeout(r, 80))
+
+      out.length = 0
+      await cli.run([
+        'emit',
+        'message.sent@1.0.0',
+        '--data',
+        'from=Beta',
+        '--data',
+        'to=Alpha',
+        '--data',
+        'body=Ready',
+        '--no-autostart',
+        '--json',
+      ])
+      const receipt = JSON.parse(out.join(''))
+      assert.equal(receipt.status, 'processed')
+
+      const code = await subPromise
+      assert.equal(code, 0)
+      assert.equal(followed.length, 1)
+      assert.equal(followed[0].args[1], 'Alpha')
+      assert.ok(
+        formatEventEnvelope({ type: 'x', payload: {} }).includes(
+          '[EVENT x@1.0.0]',
+        ),
+      )
+
+      assert.equal(await cli.run(['hooks', 'remove', 'beta-alerts']), 0)
+    } finally {
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})

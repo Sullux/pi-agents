@@ -1,0 +1,12 @@
+{
+  "name": "@sullux/page-skill-events",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Profile-scoped event bus daemon, SSE subscriber router, and agent hook CLI backed by @sullux/event-engine-daemon and @sullux/event-engine-api-plugin",
+  "dependencies": {
+    "@sullux/event-engine": "^1.0.3",
+    "@sullux/event-engine-api-plugin": "^1.0.0",
+    "@sullux/event-engine-daemon": "^1.0.3",
+    "yaml": "^2.9.1"
+  }
+}

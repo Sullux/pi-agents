@@ -9,10 +9,33 @@
   dependencies:
     "@sullux/markdown-html" "^2.0.6"
 
-"@sullux/event-engine@^1.0.3":
+"@sullux/event-engine-api-plugin@^1.0.0":
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-api-plugin/-/event-engine-api-plugin-1.0.0.tgz#eb61d78bb61913e7b95e90ea3040f9ee49d178e8"
+  integrity sha512-qiYEE1a8XWg2KyiIQFVgrqmTY/NWSCLn5kPj+s20afgcQshu58MP1jedE5X40lWeEszwwZfeqHfM4V1Ckuromg==
+
+"@sullux/event-engine-daemon@^1.0.3":
+  version "1.0.3"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-daemon/-/event-engine-daemon-1.0.3.tgz#a5ef2989de932bd7a28a887d622b9836531577ec"
+  integrity sha512-EbI7SAUCB6wmQ7PMygy4sFxp8tgfsz4jEZ135SRWjZraTZKMcSnAHQ3zwV4HAMcollY5NkqjU5dT6fBMHQ45BA==
+  dependencies:
+    "@sullux/event-engine" "^1.0.0"
+    "@sullux/event-ontology" "^1.0.0"
+    ajv "^8.20.0"
+    js-yaml "^4.1.0"
+
+"@sullux/event-engine@^1.0.0", "@sullux/event-engine@^1.0.3":
   version "1.0.3"
   resolved "https://registry.yarnpkg.com/@sullux/event-engine/-/event-engine-1.0.3.tgz#d8dc42760b5d3c577b5ece7d21ec1b8ae110bc3e"
   integrity sha512-n7hrxb3HS22nt6IDt1C8muwCmTaPPYwF26jAMX5EJ3L7h7J2D104pVuXIM97mWxv8xXj4a5gmsccMzTy3J0jWQ==
+
+"@sullux/event-ontology@^1.0.0":
+  version "1.0.1"
+  resolved "https://registry.yarnpkg.com/@sullux/event-ontology/-/event-ontology-1.0.1.tgz#76fc6dcff8db171c3b06062ef7e65742ab2d1887"
+  integrity sha512-qpBqDJVI5BCUKh8c78J7q9eSUh6yuXIuXsVA4lQztiUhPJFw2JN1KS7saoecS0LCsWU77vhqz0UaeGQOLeWpyQ==
+  dependencies:
+    ajv "^8.20.0"
+    js-yaml "^4.1.0"
 
 "@sullux/markdown-compiler@^2.0.5":
   version "2.0.5"
@@ -26,10 +49,52 @@
   dependencies:
     "@sullux/markdown-compiler" "^2.0.5"
 
+ajv@^8.20.0:
+  version "8.20.0"
+  resolved "https://registry.yarnpkg.com/ajv/-/ajv-8.20.0.tgz#304b3636add88ba7d936760dd50ece006dea95f9"
+  integrity sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==
+  dependencies:
+    fast-deep-equal "^3.1.3"
+    fast-uri "^3.0.1"
+    json-schema-traverse "^1.0.0"
+    require-from-string "^2.0.2"
+
+argparse@^2.0.1:
+  version "2.0.1"
+  resolved "https://registry.yarnpkg.com/argparse/-/argparse-2.0.1.tgz#246f50f3ca78a3240f6c997e8a9bd1eac49e4b38"
+  integrity sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==
+
+fast-deep-equal@^3.1.3:
+  version "3.1.3"
+  resolved "https://registry.yarnpkg.com/fast-deep-equal/-/fast-deep-equal-3.1.3.tgz#3a7d56b559d6cbc3eb512325244e619a65c6c525"
+  integrity sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q==
+
+fast-uri@^3.0.1:
+  version "3.1.9"
+  resolved "https://registry.yarnpkg.com/fast-uri/-/fast-uri-3.1.9.tgz#f1deba822b1d6ac79da2f860e872a63470cff203"
+  integrity sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ==
+
+js-yaml@^4.1.0:
+  version "4.3.3"
+  resolved "https://registry.yarnpkg.com/js-yaml/-/js-yaml-4.3.3.tgz#05026444ba28c5fcb391f1cc6a318784b9f26687"
+  integrity sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ==
+  dependencies:
+    argparse "^2.0.1"
+
+json-schema-traverse@^1.0.0:
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/json-schema-traverse/-/json-schema-traverse-1.0.0.tgz#ae7bcb3656ab77a73ba5c49bf654f38e6b6860e2"
+  integrity sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug==
+
 prettier@3.9.6:
   version "3.9.6"
   resolved "https://registry.yarnpkg.com/prettier/-/prettier-3.9.6.tgz#b3ea5146515d40fc53f18aa63f74dfab1e10dbf6"
   integrity sha512-OpN0zzVdiaiAhxpuuj5efpIS4sY9j7bY6uR5mnj5yPzGkdkjNKSJeUThPb60Jw29QuAZgA4o+/iB49kFiaBX6g==
+
+require-from-string@^2.0.2:
+  version "2.0.2"
+  resolved "https://registry.yarnpkg.com/require-from-string/-/require-from-string-2.0.2.tgz#89a7fdd938261267318eafe14f9c32e598c36909"
+  integrity sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==
 
 yaml@^2.9.1:
   version "2.9.1"
