@@ -1,24 +1,21 @@
 const { Imap } = require('@sullux/email-client')
-const { loadEmailConfig, resolveEmailDbPath } = require('./config')
+const { loadEmailConfig } = require('./config')
 const { importFromComsDb, readComsInteractions } = require('./comsAdapter')
 const {
-  ensureEventsBusReady,
-  requestEventsApi,
+  createEventsClient,
+  ensureEmailDaemonReady,
   resolveEventsEndpoint,
 } = require('./eventsBridge')
-const { buildDefaultSubscriptions } = require('./router')
 const { EmailStore } = require('./store')
 const {
-  backfillFolder,
   createDraft,
+  createFolder,
+  flagEmail,
+  moveEmail,
   sendEmail,
-  syncFolderCatchup,
 } = require('./sync')
-const { dispatchEventTargets } = require('./targets')
-const { runWatchPass, watchEmail } = require('./watcher')
 
 const VALUE_REQUIRED_FLAGS = new Set([
-  'db',
   'config',
   'coms-db',
   'account',
@@ -37,20 +34,27 @@ const VALUE_REQUIRED_FLAGS = new Set([
   'body',
   'reply-to',
   'note',
-  'agent',
-  'triage-agent',
-  'batch-size',
-  'max-batches',
-  'delay-ms',
-  'interval',
+  'before-uid',
+  'since-uid',
   'since',
   'type',
-  'page-bin',
   'add',
   'remove',
   'endpoint',
   'events-dir',
+  'events-bin',
   'token',
+])
+
+const VALUELESS_FLAGS = new Set([
+  'help',
+  'json',
+  'all-folders',
+  'backfill',
+  'raw',
+  'local-only',
+  'confirm-send',
+  'no-autostart',
 ])
 
 const parseEmailArgs = (argv = []) => {
@@ -70,6 +74,7 @@ const parseEmailArgs = (argv = []) => {
         const key = token.slice(2)
         const next = argv[i + 1]
         if (
+          !VALUELESS_FLAGS.has(key) &&
           next !== undefined &&
           (VALUE_REQUIRED_FLAGS.has(key) || !next.startsWith('-'))
         ) {
@@ -90,12 +95,12 @@ const parseEmailArgs = (argv = []) => {
 
 const HELP_TEXT = `Usage: email <command> [options]
 
+All email state and IMAP/SMTP orchestration live in the profile events daemon
+(<profile>/.page/events/events.db, configured via <profile>/.page/email/config.yaml).
+
 Commands:
-  sync                            Sync IMAP folders (or --coms-db) into email.db
-    [--folder <name> | --all-folders] [--backfill] [--batch-size 50]
-    [--max-batches 10] [--delay-ms 250] [--coms-db <path>]
-  watch --agent <name>            Stream IDLE + periodic sync and dispatch subscriptions
-    [--triage-agent <name>] [--interval 60000] [--once] [--coms-db <path>]
+  sync                            Trigger IMAP catchup/backfill (or --coms-db import) via events daemon
+    [--folder <name> | --all-folders] [--backfill] [--limit 100] [--before-uid <n>] [--coms-db <path>]
   search <query>                  Snippet-first FTS5 search across archived emails
     [--folder <f>] [--from <addr>] [--trust <status>] [--limit 15] [--coms-db <path>]
   read <id|messageId>             Read an email (default omits quarantined body unless --raw)
@@ -116,12 +121,12 @@ Commands:
   events [--since <seq>] [--type <t>] [--limit 50]
 
 Global Options:
-  --db <path>       SQLite path (default: $PAGE_AGENT_HOME/email/email.db)
-  --config <path>   YAML/JSON config path
-  --account <addr>  Select configured account
-  --events          Mirror emitted email/coms events to profile events daemon
-  --endpoint <url>  Explicit events daemon endpoint (unix://... or http(s)://...)
-  --json            JSON output
+  --config <path>      Email YAML/JSON config path (default: <profile>/.page/email/config.yaml)
+  --account <addr>     Select configured account
+  --endpoint <url>     Explicit events daemon endpoint (unix://... or http(s)://...)
+  --events-dir <dir>   Override profile events directory
+  --no-autostart       Do not auto-start local events daemon
+  --json               JSON output
 `
 
 const splitCsv = (val) =>
@@ -135,7 +140,10 @@ const splitCsv = (val) =>
 const selectAccount = (config, accountFlag) => {
   if (!accountFlag) return config.accounts[0]
   const found = config.accounts.find(
-    (a) => a.emailAddress === accountFlag || a.name === accountFlag,
+    (a) =>
+      a.emailAddress === accountFlag ||
+      a.name === accountFlag ||
+      a.id === accountFlag,
   )
   if (!found) throw new Error(`Account not found in config: ${accountFlag}`)
   return found
@@ -147,7 +155,7 @@ const EmailCli = ({
   stdout = (s) => process.stdout.write(s),
   stderr = (s) => process.stderr.write(s),
   imapImpl = Imap,
-  execImpl,
+  execFileSyncImpl,
 } = {}) => {
   const run = async (argv = []) => {
     const { positionals, flags } = parseEmailArgs(argv)
@@ -156,6 +164,12 @@ const EmailCli = ({
       stdout(HELP_TEXT)
       return 0
     }
+    if (cmd === 'watch') {
+      stderr(
+        'email watch has been retired; use `events daemon start` + `events hooks` + `events router start`.\n',
+      )
+      return 1
+    }
 
     const config = loadEmailConfig({
       configPath: flags.config || null,
@@ -163,37 +177,26 @@ const EmailCli = ({
     })
     if (flags['coms-db']) config.comsDb = flags['coms-db']
     const account = selectAccount(config, flags.account)
-    const dbPath = resolveEmailDbPath({ dbPath: flags.db || null, env })
-    let eventsClient = null
-    if (flags.events || flags.endpoint || env.PAGE_EMAIL_EVENTS === '1') {
-      const conn = resolveEventsEndpoint({
-        eventsDir: flags['events-dir'] || null,
-        endpointFlag: flags.endpoint || null,
-        tokenFlag: flags.token || null,
-        env,
-      })
-      if (!flags['no-autostart']) {
-        await ensureEventsBusReady({
-          conn,
-          eventsBin: flags['events-bin'] || 'events',
-        })
-      }
-      eventsClient = {
-        emit: (evt) =>
-          requestEventsApi({
-            endpoint: conn.endpoint,
-            token: conn.token,
-            method: 'POST',
-            reqPath: '/events',
-            body: evt,
-          }),
-      }
-    }
+
+    const conn = resolveEventsEndpoint({
+      eventsDir: flags['events-dir'] || null,
+      endpointFlag: flags.endpoint || null,
+      tokenFlag: flags.token || null,
+      env,
+    })
+    await ensureEmailDaemonReady({
+      conn,
+      emailConfigPath: config.loadedFrom,
+      noAutostart: Boolean(flags['no-autostart']),
+      eventsBin: flags['events-bin'] || 'events',
+      ...(execFileSyncImpl ? { execFileSyncImpl } : {}),
+    })
+
+    const eventsClient = createEventsClient(conn)
     const store = EmailStore({
-      dbPath,
-      now,
-      accountConfig: { accounts: config.accounts },
+      dbPath: conn.dbPath,
       eventsClient,
+      now,
     })
 
     try {
@@ -214,121 +217,61 @@ const EmailCli = ({
           return 0
         }
 
-        const imap = imapImpl(account.imap)
-        const folders = flags['all-folders']
-          ? (await imap.listFolders()).map((f) => f.name)
-          : flags.folder
-            ? [String(flags.folder)]
-            : account.folders
+        const direction = flags.backfill ? 'backfill' : 'catchup'
+        const folders = flags.folder
+          ? [flags.folder]
+          : flags['all-folders'] && account.imap?.host
+            ? (await imapImpl(account.imap).listFolders()).map((f) => f.name)
+            : [undefined]
 
-        const results = []
+        const receipts = []
         for (const folder of folders) {
-          if (flags.backfill) {
-            results.push(
-              await backfillFolder({
-                store,
-                account,
-                folder,
-                imapImpl,
-                batchSize: Number(flags['batch-size'] || 50),
-                maxBatches: Number(flags['max-batches'] || 10),
-                delayMs: Number(flags['delay-ms'] ?? 250),
-              }),
-            )
-          } else {
-            results.push(
-              await syncFolderCatchup({
-                store,
-                account,
-                folder,
-                imapImpl,
-              }),
-            )
-          }
-        }
-        if (config.targets?.length > 0) {
-          await dispatchEventTargets({
-            store,
-            subscriptions: [],
-            targets: config.targets,
-            execImpl,
-            stdout,
+          const receipt = await store.triggerSync({
+            account: account.emailAddress,
+            folder,
+            direction,
+            ...(flags.limit ? { limit: Number(flags.limit) } : {}),
+            ...(flags['since-uid']
+              ? { sinceUid: Number(flags['since-uid']) }
+              : {}),
+            ...(flags['before-uid']
+              ? { beforeUid: Number(flags['before-uid']) }
+              : {}),
           })
+          receipts.push({ folder: folder || 'configured', ...receipt })
         }
         stdout(
           flags.json
-            ? `${JSON.stringify(results, null, 2)}\n`
-            : results
-                .map(
-                  (r) =>
-                    `${r.folder}: fetched=${r.fetched ?? r.totalFetched} ingested=${r.ingested ?? r.totalIngested}\n`,
-                )
-                .join(''),
+            ? `${JSON.stringify({ direction, receipts })}\n`
+            : `Triggered ${direction} sync (${receipts.length} request${receipts.length === 1 ? '' : 's'}).\n`,
         )
         return 0
       }
 
-      if (cmd === 'watch') {
-        const subscriptions =
-          config.subscriptions ||
-          buildDefaultSubscriptions({
-            agent: flags.agent,
-            triageAgent: flags['triage-agent'] || null,
-          })
-        const targets = [...(config.targets || [])]
-        if (config.memoryTarget && !targets.some((t) => t.type === 'memory')) {
-          targets.push({ type: 'memory', ...config.memoryTarget })
-        }
-        if (flags.once) {
-          const res = await runWatchPass({
-            store,
-            config,
-            subscriptions,
-            targets,
-            imapImpl,
-            execImpl,
-            pageBin: flags['page-bin'] || 'page',
-            stdout,
-          })
-          if (flags.json) stdout(`${JSON.stringify(res, null, 2)}\n`)
-          return 0
-        }
-        await watchEmail({
-          store,
-          dbPath,
-          config,
-          subscriptions,
-          targets,
-          intervalMs: Number(flags.interval || 60_000),
-          imapImpl,
-          execImpl,
-          pageBin: flags['page-bin'] || 'page',
-          stdout,
-          stderr,
-        })
-        return 0
-      }
-
       if (cmd === 'search') {
-        const query = positionals.slice(1).join(' ')
-        if (flags['coms-db'] && !flags.local) {
-          const hits = readComsInteractions({
-            comsDbPath: flags['coms-db'],
+        const query = positionals.slice(1).join(' ').trim()
+        if (config.comsDb && !flags.folder && !flags.trust) {
+          const comsHits = readComsInteractions({
+            comsDbPath: config.comsDb,
             query,
             limit: Number(flags.limit || 15),
           })
           stdout(
             flags.json
-              ? `${JSON.stringify(hits, null, 2)}\n`
-              : hits
-                  .map((h) => `${h.id} | ${h.fromAddress} | ${h.subject}\n`)
-                  .join('') || 'No matches.\n',
+              ? `${JSON.stringify(comsHits)}\n`
+              : comsHits
+                  .map(
+                    (h) =>
+                      `[${h.id}] ${h.fromAddress} | ${h.subject}\n  ${h.bodyMarkdown.slice(0, 160)}`,
+                  )
+                  .join('\n') + (comsHits.length ? '\n' : 'No matches.\n'),
           )
           return 0
         }
+
         const hits = store.search({
           query,
-          account: flags.account || null,
+          account: flags.account ? account.emailAddress : null,
           folder: flags.folder || null,
           from: flags.from || null,
           trustStatus: flags.trust || null,
@@ -336,77 +279,85 @@ const EmailCli = ({
           snippetChars: Number(flags['snippet-chars'] || 240),
         })
         if (flags.json) {
-          stdout(`${JSON.stringify(hits, null, 2)}\n`)
-          return 0
-        }
-        if (hits.length === 0) {
-          stdout('No matches.\n')
-          return 0
-        }
-        for (const h of hits) {
-          stdout(
-            `${h.id} [${h.trustStatus}] (${h.folder}) ${h.fromAddress} — ${h.subject}\n  ${h.snippet}\n`,
-          )
+          stdout(`${JSON.stringify(hits)}\n`)
+        } else if (hits.length === 0) {
+          stdout('No matching emails.\n')
+        } else {
+          for (const h of hits) {
+            stdout(
+              `[${h.id}] (${h.trustStatus}) ${h.folder} | ${h.fromAddress} | ${h.subject}\n  ${h.snippet}\n`,
+            )
+          }
         }
         return 0
       }
 
       if (cmd === 'read') {
-        const target = positionals[1]
-        if (!target) throw new Error('Usage: email read <id|messageId>')
-        const email = store.get(target, { lines: flags.lines || null })
-        if (!email) throw new Error(`Email not found: ${target}`)
-        const hideBody = email.trustStatus === 'quarantined' && !flags.raw
+        const targetId = positionals[1]
+        if (!targetId) throw new Error('Usage: email read <id|messageId>')
+        const email = store.get(targetId, { lines: flags.lines || null })
+        if (!email) throw new Error(`Email not found: ${targetId}`)
+        const isQuarantined = email.trustStatus === 'quarantined' && !flags.raw
+        const outObj = isQuarantined
+          ? {
+              id: email.id,
+              account: email.account,
+              folder: email.folder,
+              fromAddress: email.fromAddress,
+              subject: email.subject,
+              receivedAt: email.receivedAt,
+              trustStatus: email.trustStatus,
+              quarantineReason: email.quarantineReason,
+              triageSummary: email.triageSummary,
+              note: 'Raw body omitted because email is quarantined (pass --raw to inspect).',
+            }
+          : email
         if (flags.json) {
-          stdout(
-            `${JSON.stringify(
-              hideBody
-                ? {
-                    ...email,
-                    bodyMarkdown: '[quarantined — pass --raw to view]',
-                    bodyRaw: '',
-                  }
-                : email,
-              null,
-              2,
-            )}\n`,
-          )
-          return 0
+          stdout(`${JSON.stringify(outObj)}\n`)
+        } else {
+          stdout(`ID: ${outObj.id} (${outObj.trustStatus})\n`)
+          stdout(`Account: ${outObj.account} | Folder: ${outObj.folder}\n`)
+          stdout(`From: ${outObj.fromAddress}\n`)
+          stdout(`Subject: ${outObj.subject}\n`)
+          if (isQuarantined) {
+            stdout(`Reason: ${outObj.quarantineReason}\n`)
+            stdout(`Summary: ${outObj.triageSummary}\n`)
+            stdout(`${outObj.note}\n`)
+          } else {
+            stdout(`\n${outObj.bodyMarkdown || outObj.bodyRaw || ''}\n`)
+          }
         }
-        stdout(
-          `ID: ${email.id}\nFolder: ${email.folder}  Trust: ${email.trustStatus}\nFrom: ${email.fromName ? `${email.fromName} <${email.fromAddress}>` : email.fromAddress}\nSubject: ${email.subject}\nDate: ${new Date(email.receivedAt).toISOString()}\n` +
-            (email.triageSummary
-              ? `Triage Summary: ${email.triageSummary}\n`
-              : '') +
-            `\n${hideBody ? '[Body withheld: quarantined. Pass --raw if inspecting intentionally.]' : email.bodyMarkdown || email.bodyRaw}\n`,
-        )
         return 0
       }
 
       if (cmd === 'thread') {
-        const target = positionals[1]
-        if (!target) throw new Error('Usage: email thread <id|conversationId>')
-        const items = store.getThread(target)
-        stdout(
-          flags.json
-            ? `${JSON.stringify(items, null, 2)}\n`
-            : items
-                .map(
-                  (m) =>
-                    `${m.id} [${m.folder}] ${m.fromAddress}: ${m.subject}\n`,
-                )
-                .join('') || 'Empty thread.\n',
-        )
+        const targetId = positionals[1]
+        if (!targetId)
+          throw new Error('Usage: email thread <id|conversationId>')
+        const items = store.getThread(targetId)
+        if (flags.json) {
+          stdout(`${JSON.stringify(items)}\n`)
+        } else {
+          for (const item of items) {
+            const body =
+              item.trustStatus === 'quarantined' && !flags.raw
+                ? `[QUARANTINED: ${item.triageSummary}]`
+                : item.bodyMarkdown
+            stdout(
+              `[${item.id}] ${new Date(item.receivedAt).toISOString()} ${item.fromAddress}: ${item.subject}\n${body}\n---\n`,
+            )
+          }
+        }
         return 0
       }
 
       if (cmd === 'folders') {
         const imap = imapImpl(account.imap)
-        const folders = await imap.listFolders()
+        const list = await imap.listFolders()
         stdout(
           flags.json
-            ? `${JSON.stringify(folders, null, 2)}\n`
-            : folders.map((f) => `${f.name}\n`).join(''),
+            ? `${JSON.stringify(list)}\n`
+            : list.map((f) => f.name).join('\n') + (list.length ? '\n' : ''),
         )
         return 0
       }
@@ -417,144 +368,112 @@ const EmailCli = ({
         if (sub !== 'create' || !folderName) {
           throw new Error('Usage: email folder create <name>')
         }
-        const imap = imapImpl(account.imap)
-        if (typeof imap.createFolder !== 'function') {
-          throw new Error('IMAP client does not support createFolder')
-        }
-        await imap.createFolder(folderName)
-        const res = await store.recordFolderCreated({
-          account: account.emailAddress,
+        const res = await createFolder({
+          store,
+          account,
           folder: folderName,
+          imapImpl,
         })
         stdout(
           flags.json
             ? `${JSON.stringify(res)}\n`
-            : `Created folder '${folderName}'\n`,
+            : `Created folder ${res.folder} for ${res.account}.\n`,
         )
         return 0
       }
 
       if (cmd === 'flag') {
-        const id = positionals[1]
-        if (!id) {
+        const targetId = positionals[1]
+        if (!targetId) {
           throw new Error(
             'Usage: email flag <id> [--add <flags>] [--remove <flags>]',
           )
         }
-        const email = store.get(id)
-        if (!email) throw new Error(`Email not found: ${id}`)
-        const toAdd = splitCsv(flags.add)
-        const toRemove = splitCsv(flags.remove)
-        if (toAdd.length === 0 && toRemove.length === 0) {
+        const addFlags = splitCsv(flags.add)
+        const removeFlags = splitCsv(flags.remove)
+        if (addFlags.length === 0 && removeFlags.length === 0) {
           throw new Error('Specify --add <flags> and/or --remove <flags>')
         }
-        const imap = imapImpl(account.imap)
-        if (
-          email.uid > 0 &&
-          account.imap?.host &&
-          typeof imap.setFlags === 'function'
-        ) {
-          if (toAdd.length > 0) {
-            await imap.setFlags({
-              folder: email.folder,
-              uid: email.uid,
-              flags: toAdd,
-              mode: 'add',
-            })
-          }
-          if (toRemove.length > 0) {
-            await imap.setFlags({
-              folder: email.folder,
-              uid: email.uid,
-              flags: toRemove,
-              mode: 'remove',
-            })
-          }
-        }
-        const removeSet = new Set(toRemove)
-        const nextFlags = [
-          ...new Set([
-            ...(email.flags || []).filter((f) => !removeSet.has(f)),
-            ...toAdd,
-          ]),
-        ]
-        const updated = await store.recordFlagsChanged(id, { flags: nextFlags })
+        const updated = await flagEmail({
+          store,
+          account,
+          emailId: targetId,
+          addFlags,
+          removeFlags,
+          imapImpl,
+        })
         stdout(
           flags.json
-            ? `${JSON.stringify(updated, null, 2)}\n`
+            ? `${JSON.stringify(updated)}\n`
             : `Updated flags on ${updated.id}: ${JSON.stringify(updated.flags)}\n`,
         )
         return 0
       }
 
       if (cmd === 'allow') {
-        const target = positionals[1]
-        if (!target)
-          throw new Error('Usage: email allow <id> [--reason <text>]')
-        const updated = await store.allowEmail(target, {
+        const targetId = positionals[1]
+        if (!targetId) throw new Error('Usage: email allow <id>')
+        const updated = await store.allowEmail(targetId, {
           decidedBy: flags['decided-by'] || 'triage',
-          reason: flags.reason || 'Allowed by triage',
+          reason: flags.reason || 'Allowed via CLI',
         })
         stdout(
           flags.json
-            ? `${JSON.stringify(updated, null, 2)}\n`
-            : `Allowed ${updated.id} (${updated.fromAddress})\n`,
+            ? `${JSON.stringify(updated)}\n`
+            : `Allowed ${updated.id} (${updated.subject}).\n`,
         )
         return 0
       }
 
       if (cmd === 'quarantine') {
-        const target = positionals[1]
-        if (!target) {
-          throw new Error(
-            'Usage: email quarantine <id> --summary "<safe summary>" [--reason "<reason>"]',
-          )
+        const targetId = positionals[1]
+        if (!targetId) {
+          throw new Error('Usage: email quarantine <id> --summary <text>')
         }
-        const updated = await store.quarantineEmail(target, {
+        const updated = await store.quarantineEmail(targetId, {
           summary: flags.summary || '',
-          reason: flags.reason || 'Untrusted sender',
+          reason: flags.reason || 'Quarantined via CLI',
           decidedBy: flags['decided-by'] || 'triage',
         })
         stdout(
           flags.json
-            ? `${JSON.stringify(updated, null, 2)}\n`
-            : `Quarantined ${updated.id}: ${updated.triageSummary}\n`,
+            ? `${JSON.stringify(updated)}\n`
+            : `Quarantined ${updated.id}.\n`,
         )
         return 0
       }
 
       if (cmd === 'allowlist') {
-        const sub = positionals[1] || 'list'
+        const sub = positionals[1]
         if (sub === 'add') {
-          const res = await store.addAllowlist(positionals[2], {
+          const pattern = positionals[2]
+          const res = await store.addAllowlist(pattern, {
             note: flags.note || '',
           })
           stdout(
             flags.json
               ? `${JSON.stringify(res)}\n`
-              : `Allowlisted ${res.pattern} (${res.scope})\n`,
+              : `Added ${res.pattern} (${res.scope}) to allowlist.\n`,
           )
           return 0
         }
-        if (sub === 'remove' || sub === 'rm') {
-          const res = await store.removeAllowlist(positionals[2])
+        if (sub === 'remove') {
+          const pattern = positionals[2]
+          const res = await store.removeAllowlist(pattern)
           stdout(
             flags.json
               ? `${JSON.stringify(res)}\n`
-              : `Removed ${res.removed}\n`,
+              : `Removed ${res.removed} from allowlist.\n`,
           )
           return 0
         }
         const rows = store.listAllowlist()
         stdout(
           flags.json
-            ? `${JSON.stringify(rows, null, 2)}\n`
+            ? `${JSON.stringify(rows)}\n`
             : rows
-                .map(
-                  (r) =>
-                    `${r.pattern} (${r.scope})${r.note ? ` — ${r.note}` : ''}\n`,
-                )
-                .join('') || 'Allowlist is empty.\n',
+                .map((r) => `${r.pattern}\t${r.scope}\t${r.note}`)
+                .join('\n') + (rows.length ? '\n' : 'Allowlist is empty.\n'),
         )
         return 0
       }
@@ -567,17 +486,16 @@ const EmailCli = ({
           account,
           to: splitCsv(flags.to),
           cc: splitCsv(flags.cc),
-          subject: flags.subject,
+          subject: flags.subject || '',
           body: flags.body || '',
           inReplyToEmailId: replyId,
-          folder: flags.folder || null,
+          folder: flags.folder || account.draftsFolder || 'Drafts',
           localOnly: Boolean(flags['local-only']),
-          imapImpl,
         })
         stdout(
           flags.json
-            ? `${JSON.stringify(draft, null, 2)}\n`
-            : `Created draft ${draft.id} in ${draft.folder} (uid=${draft.imap_uid})\n`,
+            ? `${JSON.stringify(draft)}\n`
+            : `Saved draft ${draft.id} in ${draft.folder} (IMAP UID: ${draft.imap_uid || 0}).\n`,
         )
         return 0
       }
@@ -585,7 +503,7 @@ const EmailCli = ({
       if (cmd === 'send') {
         if (!flags['confirm-send']) {
           throw new Error(
-            'Pass --confirm-send alongside allowSend: true in config to transmit mail via SMTP',
+            'Refusing to send without --confirm-send. Use `email draft` to prepare a draft safely.',
           )
         }
         const res = await sendEmail({
@@ -593,71 +511,63 @@ const EmailCli = ({
           account,
           to: splitCsv(flags.to),
           cc: splitCsv(flags.cc),
-          subject: flags.subject,
+          subject: flags.subject || '',
           body: flags.body || '',
           inReplyToEmailId: flags['reply-to'] || '',
-          allowSend: config.allowSend,
+          allowSend: Boolean(account.allowSend || config.allowSend),
         })
         stdout(
           flags.json
             ? `${JSON.stringify(res)}\n`
-            : `Sent ${res.messageId} to ${res.to.join(', ')}\n`,
+            : `Sent email ${res.messageId || res.interactionId} to ${res.to.join(', ')}.\n`,
         )
         return 0
       }
 
       if (cmd === 'move') {
-        const id = positionals[1]
+        const emailId = positionals[1]
         const targetFolder = positionals[2]
-        if (!id || !targetFolder)
-          throw new Error('Usage: email move <id> <targetFolder>')
-        const email = store.get(id)
-        if (!email) throw new Error(`Email not found: ${id}`)
-        if (email.uid > 0 && account.imap?.host) {
-          await imapImpl(account.imap).move({
-            folder: email.folder,
-            uid: email.uid,
-            targetFolder,
-          })
-        }
-        const updated = await store.recordMove(id, { toFolder: targetFolder })
+        const moved = await moveEmail({
+          store,
+          account,
+          emailId,
+          targetFolder,
+          imapImpl,
+        })
         stdout(
           flags.json
-            ? `${JSON.stringify(updated, null, 2)}\n`
-            : `Moved ${updated.id} -> ${targetFolder}\n`,
+            ? `${JSON.stringify(moved)}\n`
+            : `Moved ${moved.id} to ${moved.folder}.\n`,
         )
         return 0
       }
 
       if (cmd === 'events') {
-        const rows = store.listEvents({
+        const evts = store.listEvents({
           sinceSeq: Number(flags.since || 0),
           type: flags.type || null,
           limit: Number(flags.limit || 50),
         })
         stdout(
           flags.json
-            ? `${JSON.stringify(rows, null, 2)}\n`
-            : rows
+            ? `${JSON.stringify(evts)}\n`
+            : evts
                 .map(
-                  (r) =>
-                    `#${r.seq} ${r.type} ${new Date(r.timestamp).toISOString()}\n`,
+                  (e) =>
+                    `${e.seq}\t${new Date(e.timestamp).toISOString()}\t${e.type}\t${JSON.stringify(e.payload)}`,
                 )
-                .join('') || 'No events.\n',
+                .join('\n') + (evts.length ? '\n' : ''),
         )
         return 0
       }
 
-      throw new Error(`Unknown email command: ${cmd}`)
+      throw new Error(`Unknown command: ${cmd}`)
     } finally {
-      await store.close()
+      store.close()
     }
   }
 
   return { run }
 }
 
-module.exports = {
-  parseEmailArgs,
-  EmailCli,
-}
+module.exports = { EmailCli, parseEmailArgs }

@@ -1,24 +1,25 @@
 ---
 name: email
-description: Event-sourced IMAP/SMTP email archive, triage router, and native Drafts bridge built on @sullux/event-engine-communications-plugin and @sullux/event-engine-email-plugin.
+description: Event-sourced IMAP/SMTP email archive, agent triage quarantine, and native Drafts bridge hosted on the profile events daemon.
 ---
 
 # Email Skill
 
-Multi-folder IMAP/SMTP email archive and safety-gated agent bridge backed by `@sullux/event-engine-communications-plugin` (`coms_channels`, `coms_conversations`, `coms_interactions`, `coms_interactions_fts`, `coms_drafts`), `@sullux/event-engine-email-plugin` (`email_messages`, `email_sync_state`), and the local `email-triage` projection (`email_triage`, `email_allowlist`).
+Multi-folder IMAP/SMTP email archive and safety-gated agent bridge hosted on the profile `events` daemon (`<profile>/.page/events/events.db`), combining `@sullux/event-engine-communications-plugin`, `@sullux/event-engine-email-plugin`, and the `skills/email` triage plugin (`email_triage`, `email_allowlist`).
+
+Account credentials live in `<profile>/.page/email/config.yaml` (override with `--config` or `PAGE_EMAIL_CONFIG`). Running `email` automatically registers `<profile>/.page/email/config.yaml` and the triage plugin with `<profile>/.page/events/config.yaml` and ensures the `events` daemon is running.
 
 ## Core Safety Model
 
-- **Allowlist fast-path**: Senders/domains on `email allowlist` get `email.allowed` immediately and route straight to `Email: <account>`.
-- **Isolated triage**: Unknown senders stay `pending` and route first to read-only `Email Triage: <account>`.
-- **Quarantine isolation**: `email quarantine <id> --summary "..."` emits `email.quarantined` with only metadata + safe abstract summary; raw body and headers are withheld from inbox agents and redacted by `email read` unless `--raw` is passed.
-- **Draft-first outbound**: `email draft` creates a `coms.draft.saved` record and appends a native threaded message to IMAP `Drafts`. Direct SMTP `email send` is disabled by default unless `allowSend: true` in config and `--confirm-send` is passed.
+- **Allowlist fast-path**: Senders/domains on `email allowlist` trigger `email.allowed` immediately so subscribed inbox agents receive them in `Email: <account>`.
+- **Isolated triage**: Unknown senders stay `pending` and emit `email.triage.needed` (metadata only, no raw body) for a triage agent in `Email Triage: <account>`.
+- **Quarantine isolation**: `email quarantine <id> --summary "..."` emits `email.quarantined` with only metadata + a safe abstract summary; raw body and headers are withheld from event payloads and redacted by `email read` unless `--raw` is passed.
+- **Draft-first outbound**: `email draft` emits `coms.draft.save.requested` and appends a native threaded message to IMAP `Drafts`. Direct SMTP `email send` is disabled unless `allowSend: true` in config and `--confirm-send` is passed.
 
 ## Commands
 
 ```bash
-email sync [--folder <name> | --all-folders] [--backfill] [--coms-db <path>]
-email watch --agent <name> [--triage-agent <name>] [--once]
+email sync [--folder <name> | --all-folders] [--backfill] [--limit 100] [--coms-db <path>]
 email search "<query>" [--folder <f>] [--trust <status>] [--limit 15]
 email read <id|messageId> [--lines 1..80] [--raw]
 email thread <id|conversationId>
@@ -29,10 +30,17 @@ email move <id> <targetFolder>
 email allow <id> [--reason "..."]
 email quarantine <id> --summary "<safe summary>" [--reason "..."]
 email allowlist <add|remove|list> [@domain.com|user@domain.com]
-email draft [reply <id>] --body "..." [--to a@b.com] [--subject "..."]
+email draft [reply <id>] --body "..." [--to a@b.com] [--subject "..."] [--local-only]
 email send --to a@b.com --subject "..." --body "..." --confirm-send
 ```
 
-## Bus Integration
+## Reactive Agent Routing (`events hooks`)
 
-Pass `--events` (or `PAGE_EMAIL_EVENTS=1`, or `--endpoint <url>`) to mirror emitted `email.*` and `coms.*` events directly onto the profile's `events` daemon so `events hooks` can trigger agents, memory recording, or remote forwarders in real time without polling.
+Because all email events live on the profile `events` daemon, subscribe triage, inbox, or memory hooks directly over SSE:
+
+```bash
+events hooks add --id email-triage --type email.triage.needed --follow Triage --context "Email Triage: {{account}}"
+events hooks add --id email-inbox --type email.allowed --follow Aria --context "Email: {{account}}"
+events hooks add --id email-quarantined --type email.quarantined --follow Aria --context "Email: {{account}}"
+events router start
+```

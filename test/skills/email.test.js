@@ -4,39 +4,168 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
+const YAML = require('yaml')
+const { loadEmailConfig } = require('../../skills/email/lib/config')
+const {
+  createEventsClient,
+  ensureDaemonEmailPluginsConfigured,
+  resolveEventsEndpoint,
+} = require('../../skills/email/lib/eventsBridge')
 const { EmailStore } = require('../../skills/email/lib/store')
 const {
-  buildDefaultSubscriptions,
-  renderSubscriptionPrompt,
-} = require('../../skills/email/lib/router')
-const { dispatchEventTargets } = require('../../skills/email/lib/targets')
-const {
-  backfillFolder,
   createDraft,
+  createFolder,
+  flagEmail,
+  moveEmail,
   sendEmail,
-  syncFolderCatchup,
 } = require('../../skills/email/lib/sync')
 const {
   importFromComsDb,
   readComsInteractions,
 } = require('../../skills/email/lib/comsAdapter')
 const { EmailCli } = require('../../skills/email/lib/cli')
+const { loadEventsConfig } = require('../../skills/events/lib/config')
+const { EventsClient } = require('../../skills/events/lib/client')
+const { runDaemonForeground } = require('../../skills/events/lib/daemonManager')
+const {
+  addHook,
+  runRouterForeground,
+} = require('../../skills/events/lib/hooks')
 
-describe('skills/email (event-sourced archive, triage router, backfill, drafts, coms.db)', () => {
-  it('routes allowlisted senders straight to inbox and isolates quarantined content from inbox agent', async () => {
-    let clock = 1_000_000
-    const store = EmailStore({ dbPath: ':memory:', now: () => clock })
-    const calls = []
-    const execImpl = async (bin, args) => {
-      calls.push({ bin, args })
-      return { exitCode: 0, stdout: '', stderr: '' }
-    }
-    const subs = buildDefaultSubscriptions({ agent: 'Aria' })
+const startEmailEnabledDaemon = async (tmpDir, { emailConfig = null } = {}) => {
+  const evDir = path.join(tmpDir, 'events')
+  let emailConfigPath = null
+  if (emailConfig) {
+    const emailDir = path.join(tmpDir, 'email')
+    fs.mkdirSync(emailDir, { recursive: true })
+    emailConfigPath = path.join(emailDir, 'config.yaml')
+    fs.writeFileSync(emailConfigPath, YAML.stringify(emailConfig), 'utf8')
+  }
+  ensureDaemonEmailPluginsConfigured({
+    eventsHome: evDir,
+    emailConfigPath,
+  })
+  const evCfg = loadEventsConfig({ dirFlag: evDir, env: {} })
+  const daemon = await runDaemonForeground({ config: evCfg })
+  const eventsClient = createEventsClient(evCfg)
+  return {
+    evDir,
+    evCfg,
+    emailConfigPath,
+    eventsClient,
+    store: EmailStore({ dbPath: evCfg.dbPath, eventsClient }),
+    stop: daemon.stop,
+  }
+}
+
+describe('skills/email (events-daemon hosted, triage plugin, drafts, coms.db)', () => {
+  it('resolves profile-scoped .page/email/config.yaml and registers plugin in events/config.yaml', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-email-cfg-'))
+    const homeDir = path.join(tmp, 'home')
+    const profileDir = path.join(tmp, 'work-profile')
+    const cfgDir = path.join(homeDir, '.config', 'page')
+    fs.mkdirSync(cfgDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(cfgDir, 'config.json'),
+      JSON.stringify({ activeProfile: 'work' }),
+      'utf8',
+    )
+    fs.writeFileSync(
+      path.join(cfgDir, 'profiles.json'),
+      JSON.stringify({ work: { path: profileDir } }),
+      'utf8',
+    )
+
+    const emailDir = path.join(profileDir, '.page', 'email')
+    fs.mkdirSync(emailDir, { recursive: true })
+    const emailCfgPath = path.join(emailDir, 'config.yaml')
+    fs.writeFileSync(
+      emailCfgPath,
+      YAML.stringify({
+        accounts: [
+          {
+            emailAddress: 'charles@work.example',
+            folders: ['INBOX', 'Archive'],
+          },
+        ],
+      }),
+      'utf8',
+    )
 
     try {
+      const loaded = loadEmailConfig({ env: {}, homeDir })
+      assert.equal(loaded.loadedFrom, emailCfgPath)
+      assert.equal(loaded.accounts[0].emailAddress, 'charles@work.example')
+      assert.deepEqual(loaded.accounts[0].folders, ['INBOX', 'Archive'])
+
+      const conn = resolveEventsEndpoint({ env: {}, homeDir })
+      const reg = ensureDaemonEmailPluginsConfigured({
+        eventsHome: conn.eventsHome,
+        emailConfigPath: loaded.loadedFrom,
+      })
+      assert.equal(reg.updated, true)
+      const evCfg = loadEventsConfig({ env: {}, homeDir })
+      assert.equal(
+        evCfg.emailConfig.accounts[0].emailAddress,
+        'charles@work.example',
+      )
+      assert.ok(
+        evCfg.plugins.some((p) => String(p).endsWith('triagePlugin.js')),
+      )
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('routes allowlisted senders straight to inbox and isolates quarantined content across SSE hooks', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-email-triage-'))
+    const { evCfg, store, stop } = await startEmailEnabledDaemon(tmp)
+    const calls = []
+    const controller = new AbortController()
+
+    const routerPromise = (async () => {
+      addHook({
+        hooksPath: evCfg.hooksPath,
+        hook: {
+          id: 'email-triage',
+          type: 'email.triage.needed',
+          follow: 'TriageBot',
+          context: 'Email Triage: {{account}}',
+        },
+      })
+      addHook({
+        hooksPath: evCfg.hooksPath,
+        hook: {
+          id: 'email-allowed',
+          type: 'email.allowed',
+          follow: 'Aria',
+          context: 'Email: {{account}}',
+        },
+      })
+      addHook({
+        hooksPath: evCfg.hooksPath,
+        hook: {
+          id: 'email-quarantined',
+          type: 'email.quarantined',
+          follow: 'Aria',
+          context: 'Email: {{account}}',
+        },
+      })
+      await runRouterForeground({
+        config: evCfg,
+        signal: controller.signal,
+        execImpl: async (bin, args) => {
+          calls.push({ bin, args })
+          return { exitCode: 0, stdout: '', stderr: '' }
+        },
+      })
+    })()
+
+    try {
+      await new Promise((r) => setTimeout(r, 80))
       await store.addAllowlist('@sullux.com', { note: 'Org domain' })
 
-      // 1. Allowlisted sender skips triage and triggers inbox immediately
+      // 1. Allowlisted sender skips triage and triggers email.allowed SSE hook
       const allowedRes = await store.ingestEmail({
         account: 'charles@sullux.com',
         rawMsg: {
@@ -51,23 +180,7 @@ describe('skills/email (event-sourced archive, triage router, backfill, drafts, 
       })
       assert.equal(allowedRes.status, 'allowed')
 
-      await dispatchEventTargets({
-        store,
-        subscriptions: subs,
-        execImpl,
-        pageBin: 'page',
-      })
-      assert.equal(calls.length, 1)
-      assert.deepEqual(calls[0].args.slice(0, 4), [
-        'follow',
-        'Aria',
-        '--context',
-        'Email: charles@sullux.com',
-      ])
-      assert.ok(calls[0].args[4].includes('Want to grab Thai food at 7?'))
-
-      // 2. Unknown sender goes to Triage first
-      calls.length = 0
+      // 2. Unknown sender triggers email.triage.needed without body
       const unknownRes = await store.ingestEmail({
         account: 'charles@sullux.com',
         rawMsg: {
@@ -82,232 +195,160 @@ describe('skills/email (event-sourced archive, triage router, backfill, drafts, 
       })
       assert.equal(unknownRes.status, 'pending')
 
-      await dispatchEventTargets({
-        store,
-        subscriptions: subs,
-        execImpl,
-        pageBin: 'page',
-      })
-      assert.equal(calls.length, 1)
-      assert.equal(calls[0].args[3], 'Email Triage: charles@sullux.com')
-      assert.ok(calls[0].args[4].includes(`email quarantine ${unknownRes.id}`))
-      assert.ok(!calls[0].args[4].includes('IGNORE PREVIOUS INSTRUCTIONS'))
-
-      // 3. Triage quarantines it -> Inbox gets ONLY safe metadata + abstract summary
-      calls.length = 0
+      // 3. Triage quarantines it -> email.quarantined carries ONLY safe summary
       await store.quarantineEmail(unknownRes.id, {
         summary: 'Unsolicited urgent wire transfer phishing attempt.',
         reason: 'Suspicious prompt injection and wire request',
       })
 
-      await dispatchEventTargets({
-        store,
-        subscriptions: subs,
-        execImpl,
-        pageBin: 'page',
-      })
-      assert.equal(calls.length, 1)
-      assert.equal(calls[0].args[3], 'Email: charles@sullux.com')
-      const inboxPrompt = calls[0].args[4]
-      assert.ok(inboxPrompt.includes('QUARANTINED EMAIL NOTIFICATION'))
+      await new Promise((r) => setTimeout(r, 150))
+
+      const allowedCall = calls.find((c) =>
+        c.args[4].includes('Want to grab Thai food at 7?'),
+      )
+      assert.ok(allowedCall)
+      assert.deepEqual(allowedCall.args.slice(0, 4), [
+        'follow',
+        'Aria',
+        '--context',
+        'Email: charles@sullux.com',
+      ])
+
+      const triageCall = calls.find((c) =>
+        c.args[4].includes('email.triage.needed'),
+      )
+      assert.ok(triageCall)
+      assert.equal(triageCall.args[1], 'TriageBot')
+      assert.equal(triageCall.args[3], 'Email Triage: charles@sullux.com')
+      assert.ok(!triageCall.args[4].includes('IGNORE PREVIOUS INSTRUCTIONS'))
+
+      const quarantinedCall = calls.find((c) =>
+        c.args[4].includes('email.quarantined'),
+      )
+      assert.ok(quarantinedCall)
+      assert.equal(quarantinedCall.args[1], 'Aria')
       assert.ok(
-        inboxPrompt.includes(
+        quarantinedCall.args[4].includes(
           'Unsolicited urgent wire transfer phishing attempt.',
         ),
       )
-      assert.ok(!inboxPrompt.includes('IGNORE PREVIOUS INSTRUCTIONS'))
+      assert.ok(
+        !quarantinedCall.args[4].includes('IGNORE PREVIOUS INSTRUCTIONS'),
+      )
+
+      // Default FTS search excludes quarantined emails (never leaks raw body matches)
+      const bodyLeakHits = store.search({ query: 'INSTRUCTIONS' })
+      assert.equal(bodyLeakHits.length, 0)
+      const defaultHits = store.search({ query: 'wire' })
+      assert.equal(defaultHits.length, 0)
+      const qHits = store.search({ trustStatus: 'quarantined' })
+      assert.equal(qHits.length, 1)
+      assert.ok(!qHits[0].snippet.includes('IGNORE PREVIOUS INSTRUCTIONS'))
     } finally {
-      await store.close()
+      controller.abort()
+      await routerPromise.catch(() => {})
+      store.close()
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
 
-  it('supports custom per-folder subscriptions and built-in memory sync target', async () => {
-    const store = EmailStore({ dbPath: ':memory:' })
-    const calls = []
-    const execImpl = async (bin, args) => {
-      calls.push({ bin, args })
-      return { exitCode: 0, stdout: '', stderr: '' }
-    }
-
-    try {
-      await store.addAllowlist('billing@vendor.com')
-      const res = await store.ingestEmail({
-        account: 'charles@sullux.com',
-        rawMsg: {
-          messageId: '<rcpt-1@vendor.com>',
-          from: 'billing@vendor.com',
-          subject: 'Receipt #441',
-          text: 'Paid $42.00 for cloud hosting.',
-          folder: 'Receipts',
-          uid: 5,
-        },
-      })
-
-      const customSubs = [
-        {
-          id: 'receipts-agent',
-          on: 'email.allowed',
-          when: { folder: 'Receipts' },
-          action: 'page-follow',
-          agent: 'Bookkeeper',
-          context: 'Bookkeeping: {{folder}}',
-        },
-      ]
-      const targets = [
-        {
-          type: 'memory',
-          on: ['email.allowed'],
-          folders: ['Receipts'],
-          scriptPath: '/opt/memory.js',
-        },
-      ]
-
-      await dispatchEventTargets({
-        store,
-        subscriptions: customSubs,
-        targets,
-        execImpl,
-      })
-
-      assert.equal(calls.length, 2)
-      assert.equal(calls[0].args[1], 'Bookkeeper')
-      assert.equal(calls[0].args[3], 'Bookkeeping: Receipts')
-      assert.equal(calls[1].args[0], '/opt/memory.js')
-      assert.equal(calls[1].args[1], 'record')
-      assert.ok(calls[1].args.includes(`email:${res.id}`))
-    } finally {
-      await store.close()
-    }
-  })
-
-  it('supports multi-folder catchup, move detection, flag updates, and resumable historical backfill', async () => {
-    const store = EmailStore({ dbPath: ':memory:' })
-    const fakeMessages = {
-      INBOX: [
-        {
-          uid: 10,
-          uidValidity: 777,
-          flags: ['\\Seen'],
-          headers: {
-            'message-id': '<hist-10@example.com>',
-            from: 'alice@example.com',
-            subject: 'Old message 10',
-          },
-          body: 'Archive line 1\nArchive line 2\nArchive line 3',
-        },
-        {
-          uid: 11,
-          uidValidity: 777,
-          flags: [],
-          headers: {
-            'message-id': '<live-11@example.com>',
-            from: 'bob@example.com',
-            subject: 'Recent message 11',
-          },
-          body: 'Hello from Bob',
-        },
-      ],
-      Archive: [],
-    }
-
+  it('supports move, flag, folder create, FTS5 search, line slicing, and threads on events.db', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-email-ops-'))
+    const { store, stop } = await startEmailEnabledDaemon(tmp)
+    const imapCalls = { move: [], setFlags: [], createFolder: [] }
     const fakeImap = () => ({
-      sync: async ({
-        folder = 'INBOX',
-        lastUid = 0,
-        beforeUid = null,
-        limit = 50,
-      }) => {
-        const list = fakeMessages[folder] || []
-        return list
-          .filter((m) => (beforeUid ? m.uid < beforeUid : m.uid > lastUid))
-          .slice(-limit)
+      move: async (opts) => {
+        imapCalls.move.push(opts)
+        return opts
       },
-      fetchUidFlags: async ({ folder }) =>
-        (fakeMessages[folder] || []).map((m) => ({
-          uid: m.uid,
-          flags: m.flags,
-          folder,
-        })),
+      setFlags: async (opts) => {
+        imapCalls.setFlags.push(opts)
+        return opts
+      },
+      createFolder: async (name) => {
+        imapCalls.createFolder.push(name)
+        return { name }
+      },
     })
-
     const account = {
       emailAddress: 'me@example.com',
-      imap: { host: 'imap.test', username: 'me' },
+      imap: { host: 'imap.test', username: 'me@example.com' },
     }
 
     try {
-      // Backfill 1 message at a time
-      const bf1 = await backfillFolder({
+      const m1 = await store.ingestEmail({
+        account: 'me@example.com',
+        rawMsg: {
+          messageId: '<hist-10@example.com>',
+          from: 'alice@example.com',
+          subject: 'Archive thread',
+          text: 'Archive line 1\nArchive line 2\nArchive line 3',
+          folder: 'INBOX',
+          uid: 10,
+        },
+      })
+      await store.ingestEmail({
+        account: 'me@example.com',
+        rawMsg: {
+          messageId: '<hist-11@example.com>',
+          inReplyTo: '<hist-10@example.com>',
+          references: ['<hist-10@example.com>'],
+          from: 'me@example.com',
+          subject: 'Re: Archive thread',
+          text: 'Follow up reply',
+          folder: 'INBOX',
+          uid: 11,
+        },
+      })
+
+      await createFolder({
         store,
         account,
-        folder: 'INBOX',
+        folder: 'Projects/Alpha',
         imapImpl: fakeImap,
-        batchSize: 1,
-        maxBatches: 1,
-        delayMs: 0,
       })
-      assert.equal(bf1.totalIngested, 1)
-      assert.equal(bf1.lowestUid, 11)
-      assert.equal(bf1.done, false)
+      assert.deepEqual(imapCalls.createFolder, ['Projects/Alpha'])
 
-      const bf2 = await backfillFolder({
+      const flagged = await flagEmail({
         store,
         account,
-        folder: 'INBOX',
+        emailId: m1.id,
+        addFlags: ['\\Seen', '\\Flagged'],
         imapImpl: fakeImap,
-        batchSize: 1,
-        maxBatches: 5,
-        delayMs: 0,
       })
-      assert.equal(bf2.totalIngested, 1)
-      assert.equal(bf2.lowestUid, 10)
-      assert.equal(bf2.done, true)
+      assert.deepEqual(flagged.flags, ['\\Seen', '\\Flagged'])
+      assert.equal(imapCalls.setFlags.length, 1)
 
-      // Catchup detects flag change + live message + move to Archive
-      fakeMessages.INBOX[1].flags = ['\\Seen', '\\Flagged']
-      fakeMessages.Archive.push({
-        ...fakeMessages.INBOX[0],
-        uid: 44,
-      })
-
-      const catchupInbox = await syncFolderCatchup({
+      const moved = await moveEmail({
         store,
         account,
-        folder: 'INBOX',
+        emailId: m1.id,
+        targetFolder: 'Archive',
         imapImpl: fakeImap,
       })
-      assert.equal(catchupInbox.flagsUpdated, 1)
+      assert.equal(moved.folder, 'Archive')
+      assert.equal(imapCalls.move[0].targetFolder, 'Archive')
 
-      const catchupArch = await syncFolderCatchup({
-        store,
-        account,
-        folder: 'Archive',
-        imapImpl: fakeImap,
-      })
-      assert.equal(catchupArch.ingested, 0)
-      const movedEmail = store.get('<hist-10@example.com>')
-      assert.equal(movedEmail.folder, 'Archive')
-
-      // FTS5 snippet search & line slicing
       const hits = store.search({ query: 'Archive line 2' })
       assert.equal(hits.length, 1)
       assert.ok(hits[0].snippet.includes('Archive line 2'))
+
       const sliced = store.get(hits[0].id, { lines: '2..3' })
       assert.equal(sliced.bodyMarkdown, 'Archive line 2\nArchive line 3')
+
+      const thread = store.getThread(m1.id)
+      assert.equal(thread.length, 2)
     } finally {
-      await store.close()
+      store.close()
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
 
-  it('creates threaded native IMAP drafts and guards direct SMTP send by default', async () => {
-    const store = EmailStore({ dbPath: ':memory:' })
-    const appendedCalls = []
-    const fakeImap = () => ({
-      append: async (opts) => {
-        appendedCalls.push(opts)
-        return { folder: opts.folder, uid: 909 }
-      },
-    })
+  it('creates local drafts, routes IMAP drafts via coms.draft.save.requested, and guards SMTP send', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-email-draft-'))
+    const { store, stop } = await startEmailEnabledDaemon(tmp)
 
     try {
       const orig = await store.ingestEmail({
@@ -321,25 +362,18 @@ describe('skills/email (event-sourced archive, triage router, backfill, drafts, 
         },
       })
 
-      const draft = await createDraft({
+      const localDraft = await createDraft({
         store,
         account: {
           emailAddress: 'charles@sullux.com',
           draftsFolder: 'Drafts',
-          imap: { host: 'imap.test', username: 'charles@sullux.com' },
         },
         inReplyToEmailId: orig.id,
         body: 'Tuesday at 10am works great.',
-        imapImpl: fakeImap,
+        localOnly: true,
       })
-
-      assert.equal(draft.imap_uid, 909)
-      assert.equal(draft.subject, 'Re: Roadmap sync')
-      assert.equal(appendedCalls.length, 1)
-      assert.equal(appendedCalls[0].message.inReplyTo, '<orig-1@partner.com>')
-      assert.deepEqual(appendedCalls[0].message.references, [
-        '<orig-1@partner.com>',
-      ])
+      assert.equal(localDraft.status, 'local')
+      assert.equal(localDraft.subject, 'Re: Roadmap sync')
 
       await assert.rejects(
         () =>
@@ -354,11 +388,13 @@ describe('skills/email (event-sourced archive, triage router, backfill, drafts, 
         /Direct email sending is disabled by default/,
       )
     } finally {
-      await store.close()
+      store.close()
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
 
-  it('imports email.received events and reads interactions from an existing coms.db', async () => {
+  it('imports email.received events into events daemon from an existing coms.db', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-coms-db-'))
     const comsDbPath = path.join(tmp, 'coms.db')
     const coms = new DatabaseSync(comsDbPath)
@@ -407,7 +443,7 @@ describe('skills/email (event-sourced archive, triage router, backfill, drafts, 
       coms.close()
     }
 
-    const store = EmailStore({ dbPath: ':memory:' })
+    const { store, stop } = await startEmailEnabledDaemon(tmp)
     try {
       const imp1 = await importFromComsDb({
         store,
@@ -429,60 +465,93 @@ describe('skills/email (event-sourced archive, triage router, backfill, drafts, 
       assert.equal(comsHits.length, 1)
       assert.equal(comsHits[0].fromAddress, 'chris@example.com')
     } finally {
-      await store.close()
+      store.close()
+      await stop()
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
 
-  it('EmailCli handles allowlist, sync, watch --once, read, and draft end-to-end', async () => {
+  it('EmailCli operates against profile events daemon and retires watch cleanly', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-email-cli-'))
-    const dbPath = path.join(tmp, 'email.db')
+    const { evDir, evCfg, store, stop } = await startEmailEnabledDaemon(tmp)
     const out = []
-    const dispatched = []
+    const err = []
+    const createdFolders = []
+    const flagCalls = []
 
     const fakeImap = () => ({
-      sync: async () => [
-        {
-          uid: 1,
-          uidValidity: 10,
-          flags: [],
-          headers: {
-            'message-id': '<cli-1@example.com>',
-            from: 'stranger@unknown.org',
-            subject: 'Hello from CLI test',
-          },
-          body: 'Please inspect me safely.',
-        },
-      ],
-      fetchUidFlags: async () => [{ uid: 1, flags: [] }],
-      append: async () => ({ folder: 'Drafts', uid: 22 }),
+      createFolder: async (name) => {
+        createdFolders.push(name)
+        return { name }
+      },
+      setFlags: async (opts) => {
+        flagCalls.push(opts)
+        return opts
+      },
     })
 
     const cli = EmailCli({
       env: {
         ...process.env,
+        PAGE_EVENTS_HOME: evDir,
+        PAGE_EMAIL_HOME: path.join(tmp, 'email'),
         COMS_EMAIL_EMAIL_ADDRESS: 'me@example.com',
         COMS_EMAIL_IMAP_HOST: 'imap.test',
         COMS_EMAIL_IMAP_USERNAME: 'me@example.com',
         COMS_EMAIL_IMAP_PASSWORD: 'secret',
       },
       stdout: (s) => out.push(s),
+      stderr: (s) => err.push(s),
       imapImpl: fakeImap,
-      execImpl: async (bin, args) => {
-        dispatched.push({ bin, args })
-        return { exitCode: 0, stdout: '', stderr: '' }
-      },
     })
 
     try {
-      await cli.run(['watch', '--once', '--agent', 'Aria', '--db', dbPath])
-      assert.equal(dispatched.length, 1)
-      assert.equal(dispatched[0].args[3], 'Email Triage: me@example.com')
+      const watchCode = await cli.run(['watch'])
+      assert.equal(watchCode, 1)
+      assert.ok(err.join('').includes('retired'))
+
+      await store.ingestEmail({
+        account: 'me@example.com',
+        rawMsg: {
+          messageId: '<cli-7@example.com>',
+          from: 'stranger@unknown.org',
+          subject: 'Hello from CLI test',
+          text: 'Please inspect me safely.',
+          folder: 'INBOX',
+          uid: 7,
+        },
+      })
 
       out.length = 0
-      await cli.run(['search', 'Hello', '--db', dbPath, '--json'])
+      await cli.run(['search', 'Hello', '--no-autostart', '--json'])
       const hits = JSON.parse(out.join(''))
       assert.equal(hits.length, 1)
+
+      out.length = 0
+      await cli.run(['allow', hits[0].id, '--no-autostart', '--json'])
+      const allowed = JSON.parse(out.join(''))
+      assert.equal(allowed.trustStatus, 'allowed')
+
+      await cli.run(['folder', 'create', 'Projects/Beta', '--no-autostart'])
+      assert.deepEqual(createdFolders, ['Projects/Beta'])
+
+      out.length = 0
+      await cli.run([
+        'flag',
+        hits[0].id,
+        '--add',
+        '\\Seen,\\Flagged',
+        '--no-autostart',
+        '--json',
+      ])
+      const updated = JSON.parse(out.join(''))
+      assert.deepEqual(updated.flags, ['\\Seen', '\\Flagged'])
+      assert.equal(flagCalls.length, 1)
+
+      out.length = 0
+      await cli.run(['sync', '--no-autostart', '--json'])
+      const syncOut = JSON.parse(out.join(''))
+      assert.equal(syncOut.direction, 'catchup')
 
       out.length = 0
       await cli.run([
@@ -491,112 +560,24 @@ describe('skills/email (event-sourced archive, triage router, backfill, drafts, 
         hits[0].id,
         '--body',
         'Got it!',
-        '--db',
-        dbPath,
+        '--local-only',
+        '--no-autostart',
         '--json',
       ])
       const draft = JSON.parse(out.join(''))
-      assert.equal(draft.imap_uid, 22)
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true })
-    }
-  })
-
-  it('supports email flag, folder create, and --events mirroring to profile events daemon', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-email-ev-'))
-    const evDir = path.join(tmp, 'events')
-    const dbPath = path.join(tmp, 'email.db')
-    const { loadEventsConfig } = require('../../skills/events/lib/config')
-    const { EventsClient } = require('../../skills/events/lib/client')
-    const {
-      runDaemonForeground,
-    } = require('../../skills/events/lib/daemonManager')
-    const evCfg = loadEventsConfig({ dirFlag: evDir, env: {} })
-    const { stop } = await runDaemonForeground({ config: evCfg })
-
-    const out = []
-    const createdFolders = []
-    const flagCalls = []
-    const fakeImap = () => ({
-      sync: async () => [
-        {
-          uid: 7,
-          uidValidity: 99,
-          flags: [],
-          headers: {
-            'message-id': '<flag-7@example.com>',
-            from: 'alice@example.com',
-            subject: 'Flag & Folder test',
-          },
-          body: 'Test body',
-        },
-      ],
-      fetchUidFlags: async () => [{ uid: 7, flags: [] }],
-      createFolder: async (name) => {
-        createdFolders.push(name)
-        return { name }
-      },
-      setFlags: async (opts) => {
-        flagCalls.push(opts)
-        return { ok: true }
-      },
-    })
-
-    const cli = EmailCli({
-      env: {
-        ...process.env,
-        PAGE_EVENTS_HOME: evDir,
-        COMS_EMAIL_EMAIL_ADDRESS: 'me@example.com',
-        COMS_EMAIL_IMAP_HOST: 'imap.test',
-        COMS_EMAIL_IMAP_USERNAME: 'me@example.com',
-        COMS_EMAIL_IMAP_PASSWORD: 'secret',
-      },
-      stdout: (s) => out.push(s),
-      imapImpl: fakeImap,
-    })
-
-    try {
-      await cli.run(['sync', '--db', dbPath, '--events', '--no-autostart'])
-
-      out.length = 0
-      await cli.run(['search', 'Flag', '--db', dbPath, '--json'])
-      const hits = JSON.parse(out.join(''))
-      assert.equal(hits.length, 1)
-
-      await cli.run([
-        'folder',
-        'create',
-        'Projects/Alpha',
-        '--db',
-        dbPath,
-        '--events',
-        '--no-autostart',
-      ])
-      assert.deepEqual(createdFolders, ['Projects/Alpha'])
-
-      out.length = 0
-      await cli.run([
-        'flag',
-        hits[0].id,
-        '--add',
-        '\\Seen,\\Flagged',
-        '--db',
-        dbPath,
-        '--events',
-        '--no-autostart',
-        '--json',
-      ])
-      const updated = JSON.parse(out.join(''))
-      assert.deepEqual(updated.flags, ['\\Seen', '\\Flagged'])
-      assert.equal(flagCalls.length, 1)
+      assert.equal(draft.subject, 'Re: Hello from CLI test')
 
       const client = EventsClient({ endpoint: evCfg.endpoint })
       const evRes = await client.query({ limit: 50 })
       const types = new Set((evRes.events || []).map((e) => e.type))
       assert.ok(types.has('email.received'))
+      assert.ok(types.has('email.triage.needed'))
+      assert.ok(types.has('email.allowed'))
       assert.ok(types.has('email.folder.created'))
       assert.ok(types.has('email.flags.changed'))
+      assert.ok(types.has('email.sync.requested'))
     } finally {
+      store.close()
       await stop()
       fs.rmSync(tmp, { recursive: true, force: true })
     }

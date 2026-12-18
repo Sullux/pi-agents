@@ -1,6 +1,7 @@
 const {
   deriveInteractionId,
 } = require('@sullux/event-engine-email-plugin/lib/bridge')
+const { normalizeMessage } = require('./normalize')
 const { deriveEmailId } = require('./schema')
 
 const TRIAGE_SCHEMA_SQL = `
@@ -62,10 +63,28 @@ const applyTriageSchema = (db) => {
   rawDb.exec(TRIAGE_SCHEMA_SQL)
 }
 
+const isAllowlistedAddress = (rawDb, emailAddress = '') => {
+  const clean = String(emailAddress || '')
+    .trim()
+    .toLowerCase()
+  if (!clean || !rawDb) return false
+  const domain = clean.includes('@') ? `@${clean.split('@')[1]}` : ''
+  const rows = rawDb.prepare(`SELECT pattern FROM email_allowlist`).all()
+  return rows.some(
+    (r) => r.pattern === clean || (domain && r.pattern === domain),
+  )
+}
+
 const createTriagePlugin = ({ now = Date.now } = {}) => {
   const definitions = [
     {
       type: 'email.triage.recorded',
+      version: '1.0.0',
+      persisted: true,
+      partitionKey: ({ emailId }) => `email#${emailId}`,
+    },
+    {
+      type: 'email.triage.needed',
       version: '1.0.0',
       persisted: true,
       partitionKey: ({ emailId }) => `email#${emailId}`,
@@ -312,6 +331,127 @@ const createTriagePlugin = ({ now = Date.now } = {}) => {
     },
   }
 
+  const sideEffects = [
+    {
+      predicate: 'email.received',
+      handler: async (evt, { engine, db, rawDb: ctxRawDb }) => {
+        if (!engine) return
+        const rawDb = ctxRawDb || rawSqliteDb(db)
+        if (db) applyTriageSchema(db)
+        const p = evt.payload || {}
+        const account = p.account || 'default'
+        const norm = normalizeMessage({ account, rawMsg: p, now })
+        const emailId =
+          p.emailId ||
+          deriveEmailId({
+            account,
+            messageId: norm.messageId,
+            folder: norm.folder,
+            uid: norm.uid,
+          })
+        const interactionId =
+          p.interactionId || deriveInteractionId(norm.messageId)
+
+        const existing = rawDb
+          ? rawDb
+              .prepare(
+                `SELECT email_id, trust_status, folder, uid, flags_json
+                 FROM email_triage WHERE email_id = ?`,
+              )
+              .get(emailId)
+          : null
+
+        const backfill = Boolean(p.backfill)
+        const flagsStr = JSON.stringify(norm.flags || [])
+        const shouldUpdateRecord =
+          !existing ||
+          existing.folder !== norm.folder ||
+          Number(existing.uid || 0) !== Number(norm.uid || 0) ||
+          existing.flags_json !== flagsStr
+
+        if (shouldUpdateRecord) {
+          await engine.ingress({
+            type: 'email.triage.recorded',
+            version: '1.0.0',
+            deduplicationId: !existing ? `triage-rec:${emailId}` : undefined,
+            payload: {
+              emailId,
+              interactionId,
+              account,
+              folder: norm.folder,
+              uidValidity: norm.uidValidity,
+              uid: norm.uid,
+              messageId: norm.messageId,
+              conversationId: norm.conversationId,
+              inReplyTo: norm.inReplyTo,
+              references: norm.references,
+              fromAddress: norm.fromAddress,
+              fromName: norm.fromName,
+              to: norm.to,
+              cc: norm.cc,
+              subject: norm.subject,
+              normalizedSubject: norm.normalizedSubject,
+              bodyRaw: norm.bodyRaw,
+              flags: norm.flags,
+              receivedAt: norm.receivedAt,
+              trustStatus: existing?.trust_status || 'pending',
+            },
+          })
+        }
+
+        if (
+          existing &&
+          (existing.trust_status === 'allowed' ||
+            existing.trust_status === 'quarantined')
+        ) {
+          return
+        }
+
+        const allowlisted = isAllowlistedAddress(rawDb, norm.fromAddress)
+        if (allowlisted || backfill) {
+          await engine.ingress({
+            type: 'email.allowed',
+            version: '1.0.0',
+            deduplicationId: `triage-allowed:${emailId}`,
+            payload: {
+              emailId,
+              interactionId,
+              account,
+              folder: norm.folder,
+              from: norm.fromAddress,
+              fromAddress: norm.fromAddress,
+              subject: norm.subject,
+              bodyMarkdown: norm.bodyMarkdown,
+              receivedAt: norm.receivedAt,
+              decidedBy: backfill ? 'backfill' : 'allowlist',
+              reason: backfill ? 'historical backfill' : 'allowlist match',
+            },
+          })
+          return
+        }
+
+        await engine.ingress({
+          type: 'email.triage.needed',
+          version: '1.0.0',
+          deduplicationId: `triage-needed:${emailId}`,
+          payload: {
+            emailId,
+            interactionId,
+            account,
+            folder: norm.folder,
+            from: norm.fromName
+              ? `${norm.fromName} <${norm.fromAddress}>`
+              : norm.fromAddress,
+            fromAddress: norm.fromAddress,
+            fromName: norm.fromName,
+            subject: norm.subject,
+            receivedAt: norm.receivedAt,
+          },
+        })
+      },
+    },
+  ]
+
   return {
     name: '@sullux/page-email-triage-plugin',
     version: '1.0.0',
@@ -319,11 +459,16 @@ const createTriagePlugin = ({ now = Date.now } = {}) => {
     applySchema: applyTriageSchema,
     definitions,
     projections,
+    sideEffects,
   }
 }
 
+const defaultPlugin = createTriagePlugin()
+
 module.exports = {
+  ...defaultPlugin,
   TRIAGE_SCHEMA_SQL,
   applyTriageSchema,
+  isAllowlistedAddress,
   createTriagePlugin,
 }

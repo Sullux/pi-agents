@@ -98,11 +98,12 @@ const runDaemonForeground = async ({
     })
   }
 
-  if (!disabled.has('email') && config.emailConfig) {
+  if (!disabled.has('email')) {
+    const emailCfg = config.emailConfig || {}
     plugins.push({
       name: '@sullux/event-engine-email-plugin',
-      module: emailPluginFactory({ config: config.emailConfig }),
-      config: config.emailConfig,
+      module: emailPluginFactory({ config: emailCfg }),
+      config: emailCfg,
     })
   }
 

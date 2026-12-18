@@ -109,9 +109,8 @@ node ~/.agents/skills/timer/scripts/timer.js set --in 15m --follow Alpha --msg "
 node ~/.agents/skills/memory/scripts/memory.js record "Deploy via ./deploy.sh" --key deploy.cmd --tags deploy
 node ~/.agents/skills/memory/scripts/memory.js search "deploy" --key anchor-id --walk -1d
 
-# Watch IMAP email (or coms.db), isolate untrusted triage, search FTS5 archive, create native Drafts, and mirror to events
-node ~/.agents/skills/email/scripts/email.js watch --agent Alpha
-node ~/.agents/skills/email/scripts/email.js sync --events
+# Sync IMAP email (or coms.db) via the profile events daemon, manage triage/quarantine, and save native Drafts
+node ~/.agents/skills/email/scripts/email.js sync --all-folders
 
 # Emit, query, message agents (coms), and subscribe to profile-scoped UDS/SSE events
 node ~/.agents/skills/events/scripts/events.js daemon start

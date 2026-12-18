@@ -8,7 +8,7 @@
 - **Unified Event Bus (`skills/events`)**: Profile-scoped `@sullux/event-engine-daemon` + `@sullux/event-engine-api-plugin` (UDS + HTTP/SSE) hosting `@sullux/event-engine-schedules-plugin`, `@sullux/event-engine-communications-plugin`, and optional `@sullux/event-engine-email-plugin`, plus durable SSE `hooks`/`router` and `events msg` inter-agent messaging over `coms.interaction.emitted`.
 - **Event-Sourced Skill Packs (`skills/`, `page skills`)**:
   - `skills/timer`: Wired onto `@sullux/event-engine-schedules-plugin` and the profile `events` daemon (`--event`, `--follow`, `--cmd`, plus `--standalone` local SQLite).
-  - `skills/email`: Unified onto `@sullux/event-engine-communications-plugin` (`coms_*` + FTS5 + `coms_drafts`) and `@sullux/event-engine-email-plugin` (`email_messages`, `email_sync_state`), layered with local `email-triage` quarantine/allowlist projections, `email flag`, `email folder create`, and `--events` bus mirroring.
+  - `skills/email`: Hosted on the profile `events` daemon via `@sullux/event-engine-communications-plugin` (`coms_*` + FTS5 + `coms_drafts`), `@sullux/event-engine-email-plugin` (`email_messages`, `email_sync_state`), `<profile>/.page/email/config.yaml`, and the `skills/email` triage/allowlist plugin (`email.triage.needed`, `email.allowed`, `email.quarantined`).
   - `skills/memory` & `pi/extensions/memory-bridge.ts`: Snippet-first FTS5 retrieval, blended scoring, temporal navigation, live-window exclusion, implicit episode capture, compaction distillation, and best-effort `memory.*` bus telemetry.
   - `skills/coordinate`: Standalone GitHub collaboration loop (`coord` + `gh-loop`).
 

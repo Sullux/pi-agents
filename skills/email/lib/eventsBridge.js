@@ -4,6 +4,10 @@ const https = require('node:https')
 const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
+const { DatabaseSync } = require('node:sqlite')
+const YAML = require('yaml')
+
+const DEFAULT_TRIAGE_PLUGIN_PATH = path.resolve(__dirname, 'triagePlugin.js')
 
 const readJsonSafe = (filePath) => {
   try {
@@ -12,6 +16,13 @@ const readJsonSafe = (filePath) => {
   } catch {
     return null
   }
+}
+
+const parseConfigFile = (filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) return {}
+  const raw = fs.readFileSync(filePath, 'utf8')
+  if (/\.ya?ml$/i.test(filePath)) return YAML.parse(raw) || {}
+  return JSON.parse(raw) || {}
 }
 
 const resolveEventsEndpoint = ({
@@ -108,11 +119,98 @@ const requestEventsApi = ({
     req.end()
   })
 
-const ensureEventsBusReady = async ({
+const ensureDaemonEmailPluginsConfigured = ({
+  eventsHome,
+  emailConfigPath = null,
+  triagePluginPath = DEFAULT_TRIAGE_PLUGIN_PATH,
+} = {}) => {
+  if (!eventsHome) return { updated: false, configPath: null }
+  const yamlPath = path.join(eventsHome, 'config.yaml')
+  const ymlPath = path.join(eventsHome, 'config.yml')
+  const jsonPath = path.join(eventsHome, 'config.json')
+  const targetPath = fs.existsSync(yamlPath)
+    ? yamlPath
+    : fs.existsSync(ymlPath)
+      ? ymlPath
+      : fs.existsSync(jsonPath)
+        ? jsonPath
+        : yamlPath
+
+  const existing = fs.existsSync(targetPath) ? parseConfigFile(targetPath) : {}
+  const next = { ...existing }
+  let updated = false
+
+  const plugins = Array.isArray(next.plugins) ? [...next.plugins] : []
+  const resolvedTriage = path.resolve(triagePluginPath)
+  const hasTriage = plugins.some((entry) => {
+    const raw =
+      typeof entry === 'string' ? entry : entry?.path || entry?.name || ''
+    return (
+      raw === resolvedTriage ||
+      (raw && path.resolve(eventsHome, raw) === resolvedTriage)
+    )
+  })
+  if (!hasTriage) {
+    plugins.push(resolvedTriage)
+    next.plugins = plugins
+    updated = true
+  }
+
+  if (emailConfigPath) {
+    const resolvedEmailCfg = path.resolve(emailConfigPath)
+    const curEmailCfg = next.emailConfigPath
+      ? path.resolve(eventsHome, next.emailConfigPath)
+      : null
+    if (curEmailCfg !== resolvedEmailCfg) {
+      next.emailConfigPath = resolvedEmailCfg
+      updated = true
+    }
+  }
+
+  if (updated) {
+    fs.mkdirSync(eventsHome, { recursive: true })
+    if (/\.json$/i.test(targetPath)) {
+      fs.writeFileSync(targetPath, JSON.stringify(next, null, 2), 'utf8')
+    } else {
+      fs.writeFileSync(targetPath, YAML.stringify(next), 'utf8')
+    }
+  }
+
+  return { updated, configPath: targetPath }
+}
+
+const hasTriageTable = (dbPath) => {
+  if (!dbPath || !fs.existsSync(dbPath)) return false
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const row = db
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'email_triage'`,
+      )
+      .get()
+    return Boolean(row)
+  } finally {
+    db.close()
+  }
+}
+
+const ensureEmailDaemonReady = async ({
   conn,
+  emailConfigPath = null,
+  triagePluginPath = DEFAULT_TRIAGE_PLUGIN_PATH,
+  noAutostart = false,
   eventsBin = 'events',
   execFileSyncImpl = execFileSync,
 } = {}) => {
+  const isUds = String(conn.endpoint).startsWith('unix://')
+  const { updated } = isUds
+    ? ensureDaemonEmailPluginsConfigured({
+        eventsHome: conn.eventsHome,
+        emailConfigPath,
+        triagePluginPath,
+      })
+    : { updated: false }
+
   try {
     await requestEventsApi({
       endpoint: conn.endpoint,
@@ -120,11 +218,34 @@ const ensureEventsBusReady = async ({
       method: 'GET',
       reqPath: '/health',
     })
+    if (isUds && !noAutostart && (updated || !hasTriageTable(conn.dbPath))) {
+      try {
+        execFileSyncImpl(
+          eventsBin,
+          ['daemon', 'stop', '--dir', conn.eventsHome],
+          {
+            stdio: 'ignore',
+          },
+        )
+      } catch {}
+      execFileSyncImpl(
+        eventsBin,
+        ['daemon', 'start', '--dir', conn.eventsHome],
+        {
+          stdio: 'ignore',
+        },
+      )
+    }
     return true
   } catch (err) {
-    if (!String(conn.endpoint).startsWith('unix://')) {
+    if (!isUds) {
       throw new Error(
         `Remote events endpoint unreachable at ${conn.endpoint}: ${err.message}`,
+      )
+    }
+    if (noAutostart) {
+      throw new Error(
+        `Events daemon not running at ${conn.endpoint}. Start it with: events daemon start`,
       )
     }
     execFileSyncImpl(eventsBin, ['daemon', 'start', '--dir', conn.eventsHome], {
@@ -134,8 +255,41 @@ const ensureEventsBusReady = async ({
   }
 }
 
+const createEventsClient = (conn) => ({
+  emit: (evt) =>
+    requestEventsApi({
+      endpoint: conn.endpoint,
+      token: conn.token,
+      method: 'POST',
+      reqPath: '/events',
+      body: evt,
+    }),
+  query: ({ sinceSeq = null, type = null, limit = 50 } = {}) => {
+    const qs = new URLSearchParams()
+    if (limit) qs.set('limit', String(limit))
+    if (type) qs.set('type', type)
+    if (sinceSeq) qs.set('cursor', String(sinceSeq))
+    return requestEventsApi({
+      endpoint: conn.endpoint,
+      token: conn.token,
+      method: 'GET',
+      reqPath: `/events?${qs.toString()}`,
+    })
+  },
+  health: () =>
+    requestEventsApi({
+      endpoint: conn.endpoint,
+      token: conn.token,
+      method: 'GET',
+      reqPath: '/health',
+    }),
+})
+
 module.exports = {
+  DEFAULT_TRIAGE_PLUGIN_PATH,
   resolveEventsEndpoint,
   requestEventsApi,
-  ensureEventsBusReady,
+  ensureDaemonEmailPluginsConfigured,
+  ensureEmailDaemonReady,
+  createEventsClient,
 }

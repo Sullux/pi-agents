@@ -3,22 +3,43 @@ const os = require('node:os')
 const path = require('node:path')
 const YAML = require('yaml')
 
-const resolveDefaultEmailHome = ({
-  env = process.env,
-  homeDir = os.homedir(),
-} = {}) =>
-  env.PAGE_AGENT_HOME
-    ? path.join(env.PAGE_AGENT_HOME, 'email')
-    : path.join(homeDir, '.page', 'email')
+const readJsonSafe = (filePath) => {
+  try {
+    if (!fs.existsSync(filePath)) return null
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+  } catch {
+    return null
+  }
+}
 
-const resolveEmailDbPath = ({
-  dbPath,
+const resolveActiveProfileDir = ({
+  profileFlag = null,
   env = process.env,
   homeDir = os.homedir(),
 } = {}) => {
-  if (dbPath) return dbPath === ':memory:' ? ':memory:' : path.resolve(dbPath)
-  if (env.PAGE_EMAIL_DB) return path.resolve(env.PAGE_EMAIL_DB)
-  return path.join(resolveDefaultEmailHome({ env, homeDir }), 'email.db')
+  const cfgDir = path.join(homeDir, '.config', 'page')
+  const sysCfg = readJsonSafe(path.join(cfgDir, 'config.json')) || {}
+  const profiles = readJsonSafe(path.join(cfgDir, 'profiles.json')) || {}
+  const activeName =
+    profileFlag || env.PAGE_PROFILE || sysCfg.activeProfile || 'default'
+  const entry = profiles[activeName]
+  if (entry && entry.path) {
+    return { name: activeName, path: entry.path }
+  }
+  return null
+}
+
+const resolveDefaultEmailHome = ({
+  profileFlag = null,
+  env = process.env,
+  homeDir = os.homedir(),
+} = {}) => {
+  if (env.PAGE_EMAIL_HOME) return path.resolve(env.PAGE_EMAIL_HOME)
+  const profile = resolveActiveProfileDir({ profileFlag, env, homeDir })
+  if (profile) {
+    return path.join(profile.path, '.page', 'email')
+  }
+  return path.join(homeDir, '.page', 'email')
 }
 
 const parseConfigFile = (filePath) => {
@@ -38,6 +59,7 @@ const normalizeAccount = (raw = {}, env = process.env) => {
     raw.address ||
     raw.imap?.username ||
     'default'
+  const id = raw.id || raw.name || emailAddress
   const imap = {
     host: env.COMS_EMAIL_IMAP_HOST || raw.imap?.host || '',
     port: Number(env.COMS_EMAIL_IMAP_PORT || raw.imap?.port || 993),
@@ -68,6 +90,7 @@ const normalizeAccount = (raw = {}, env = process.env) => {
       : ['INBOX']
 
   return {
+    id,
     name: raw.name || emailAddress,
     emailAddress,
     folders,
@@ -80,16 +103,17 @@ const normalizeAccount = (raw = {}, env = process.env) => {
 
 const loadEmailConfig = ({
   configPath = null,
+  profileFlag = null,
   env = process.env,
   homeDir = os.homedir(),
 } = {}) => {
-  const defaultDir = resolveDefaultEmailHome({ env, homeDir })
+  const emailHome = resolveDefaultEmailHome({ profileFlag, env, homeDir })
   const candidates = [
     configPath,
     env.PAGE_EMAIL_CONFIG,
-    path.join(defaultDir, 'config.yaml'),
-    path.join(defaultDir, 'config.yml'),
-    path.join(defaultDir, 'config.json'),
+    path.join(emailHome, 'config.yaml'),
+    path.join(emailHome, 'config.yml'),
+    path.join(emailHome, 'config.json'),
   ].filter(Boolean)
 
   let fileData = {}
@@ -97,7 +121,7 @@ const loadEmailConfig = ({
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
       fileData = parseConfigFile(candidate)
-      loadedFrom = candidate
+      loadedFrom = path.resolve(candidate)
       break
     }
   }
@@ -111,20 +135,16 @@ const loadEmailConfig = ({
   )
 
   return {
+    emailHome,
     loadedFrom,
     comsDb: env.PAGE_EMAIL_COMS_DB || fileData.comsDb || null,
     allowSend: Boolean(fileData.allowSend || env.PAGE_EMAIL_ALLOW_SEND === '1'),
     accounts,
-    subscriptions: Array.isArray(fileData.subscriptions)
-      ? fileData.subscriptions
-      : null,
-    targets: Array.isArray(fileData.targets) ? fileData.targets : [],
-    memoryTarget: fileData.memoryTarget || null,
   }
 }
 
 module.exports = {
+  resolveActiveProfileDir,
   resolveDefaultEmailHome,
-  resolveEmailDbPath,
   loadEmailConfig,
 }

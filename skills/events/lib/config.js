@@ -104,6 +104,17 @@ const loadEventsConfig = ({
     fileData.authToken ||
     ''
 
+  const resolvedEmailConfigPath = fileData.emailConfigPath
+    ? path.isAbsolute(fileData.emailConfigPath)
+      ? fileData.emailConfigPath
+      : path.resolve(eventsHome, fileData.emailConfigPath)
+    : null
+  const emailConfig =
+    fileData.email ||
+    (resolvedEmailConfigPath && fs.existsSync(resolvedEmailConfigPath)
+      ? parseConfigFile(resolvedEmailConfigPath)
+      : null)
+
   return {
     loadedFrom,
     eventsHome,
@@ -120,7 +131,7 @@ const loadEventsConfig = ({
     heartbeatMs:
       fileData.heartbeatMs !== undefined ? Number(fileData.heartbeatMs) : 15000,
     schedulesConfig: fileData.schedules || {},
-    emailConfig: fileData.email || null,
+    emailConfig,
     plugins: Array.isArray(fileData.plugins) ? fileData.plugins : [],
     disableDefaultPlugins: Array.isArray(fileData.disableDefaultPlugins)
       ? fileData.disableDefaultPlugins
