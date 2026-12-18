@@ -6,6 +6,7 @@ const { createMemoryEngine } = require('./events')
 const { VALID_KINDS, VALID_SOURCES, initSchema, mapRow } = require('./schema')
 const { extractSnippet, sliceLines } = require('./snippet')
 const { scoreMemory } = require('./scoring')
+const { createMemoryTelemetry } = require('./telemetry')
 const {
   DEFAULT_WALK_WINDOW_MS,
   parseDurationMs,
@@ -151,7 +152,13 @@ const filterTags = (items, requiredTags = []) =>
     ? items.filter((item) => requiredTags.every((t) => item.tags.includes(t)))
     : items
 
-const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
+const MemoryStore = ({
+  dbPath = ':memory:',
+  now = Date.now,
+  emitEvent = null,
+  telemetry = dbPath !== ':memory:',
+  env = process.env,
+} = {}) => {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true })
   }
@@ -160,6 +167,27 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
   const rawDb = db._getDb()
   initSchema(rawDb)
   const engine = createMemoryEngine({ db, rawDb, now })
+  const publishTelemetry = createMemoryTelemetry({
+    enabled: Boolean(emitEvent || telemetry),
+    emitImpl: emitEvent,
+    env,
+  })
+
+  const ingressAndMirror = async (evt) => {
+    const receipt = await engine.ingress(evt)
+    if (receipt.status !== 'duplicate') {
+      await publishTelemetry({
+        type: evt.type,
+        version: evt.version || '1.0.0',
+        id: receipt.id,
+        partitionKey: receipt.partitionKey,
+        deduplicationId: receipt.deduplicationId || receipt.id,
+        timestamp: receipt.timestamp,
+        payload: evt.payload,
+      })
+    }
+    return receipt
+  }
 
   const resolveIdOrKey = (idOrKey) => {
     const row = rawDb
@@ -192,7 +220,7 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
       ? tags.map((t) => String(t).trim()).filter(Boolean)
       : []
 
-    await engine.ingress({
+    await ingressAndMirror({
       type: 'memory.recorded',
       version: '1.0.0',
       payload: {
@@ -217,7 +245,7 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
   const update = async (idOrKey, patch = {}) => {
     const existing = resolveIdOrKey(idOrKey)
     if (!existing) return null
-    await engine.ingress({
+    await ingressAndMirror({
       type: 'memory.updated',
       version: '1.0.0',
       payload: {
@@ -243,7 +271,7 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
   const forget = async (idOrKey, reason = '') => {
     const existing = resolveIdOrKey(idOrKey)
     if (!existing) return null
-    await engine.ingress({
+    await ingressAndMirror({
       type: 'memory.forgotten',
       version: '1.0.0',
       payload: { id: existing.id, reason: String(reason || '') },
@@ -254,7 +282,7 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
   const touch = async (idOrKey, reason = 'explicit') => {
     const existing = resolveIdOrKey(idOrKey)
     if (!existing) return null
-    await engine.ingress({
+    await ingressAndMirror({
       type: 'memory.attended',
       version: '1.0.0',
       payload: { id: existing.id, reason: String(reason || '') },
@@ -265,7 +293,7 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
   const markRecalled = async (ids = [], meta = {}) => {
     const cleanIds = ids.map((id) => String(id).trim()).filter(Boolean)
     if (!cleanIds.length) return 0
-    await engine.ingress({
+    await ingressAndMirror({
       type: 'memory.recalled',
       version: '1.0.0',
       payload: {
@@ -629,6 +657,7 @@ const MemoryStore = ({ dbPath = ':memory:', now = Date.now } = {}) => {
     search,
     around,
     history,
+    publishTelemetry,
     close: () => engine.close(),
   }
 }

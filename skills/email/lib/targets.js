@@ -1,5 +1,4 @@
 const { execFile } = require('node:child_process')
-const path = require('node:path')
 const {
   interpolate,
   matchesSubscription,
@@ -63,7 +62,7 @@ const dispatchEventTargets = async ({
   targets = [],
   execImpl = defaultExecFile,
   pageBin = 'page',
-  memoryScriptPath = path.resolve(__dirname, '../../memory/scripts/memory.js'),
+  memoryBin = 'memory',
   stdout = () => {},
 }) => {
   const results = []
@@ -76,7 +75,8 @@ const dispatchEventTargets = async ({
 
     for (const evt of events) {
       if (evt.seq > maxSeq) maxSeq = evt.seq
-      const emailId = evt.payload?.emailId || evt.payload?.id || ''
+      const emailId =
+        evt.payload?.emailId || evt.payload?.id || evt.payload?.messageId || ''
       const email = emailId ? store.get(emailId) : null
       if (!matchesSubscription(sub, evt, email)) continue
 
@@ -116,7 +116,7 @@ const dispatchEventTargets = async ({
     }
 
     if (maxSeq > sinceSeq) {
-      store.setDispatchCursor(cursorId, maxSeq)
+      await store.setDispatchCursor(cursorId, maxSeq)
     }
   }
 
@@ -132,7 +132,8 @@ const dispatchEventTargets = async ({
     for (const evt of events) {
       if (evt.seq > maxSeq) maxSeq = evt.seq
       if (!onList.includes(evt.type)) continue
-      const emailId = evt.payload?.emailId || evt.payload?.id || ''
+      const emailId =
+        evt.payload?.emailId || evt.payload?.id || evt.payload?.messageId || ''
       const email = emailId ? store.get(emailId) : null
       if (
         Array.isArray(target.folders) &&
@@ -143,9 +144,10 @@ const dispatchEventTargets = async ({
       }
 
       if (target.type === 'memory') {
-        const script = target.scriptPath || memoryScriptPath
-        const args = [script, ...buildMemoryArgs({ event: evt, email, target })]
-        const res = await execImpl(process.execPath, args)
+        const memArgs = buildMemoryArgs({ event: evt, email, target })
+        const res = target.scriptPath
+          ? await execImpl(process.execPath, [target.scriptPath, ...memArgs])
+          : await execImpl(target.bin || memoryBin, memArgs)
         results.push({
           targetId,
           eventId: evt.id,
@@ -167,7 +169,7 @@ const dispatchEventTargets = async ({
     }
 
     if (maxSeq > sinceSeq) {
-      store.setDispatchCursor(targetId, maxSeq)
+      await store.setDispatchCursor(targetId, maxSeq)
     }
   }
 

@@ -3,6 +3,11 @@ const path = require('node:path')
 const { TimerStore } = require('./store')
 const { parseDueAt } = require('./duration')
 const { runDuePass, ensureWatcherRunning, watchTimers } = require('./watcher')
+const {
+  createEventsTimerStore,
+  ensureEventsBusReady,
+  resolveEventsConnection,
+} = require('./eventsBridge')
 
 const shellQuote = (str) => `'${String(str).replace(/'/g, `'\\''`)}'`
 
@@ -19,7 +24,14 @@ const parseTimerArgs = (argv = []) => {
   const command = args.shift()
   const positionals = []
   const flags = {}
-  const valueless = new Set(['json', 'all', 'stay', 'no-watch'])
+  const valueless = new Set([
+    'json',
+    'all',
+    'stay',
+    'no-watch',
+    'standalone',
+    'no-autostart',
+  ])
 
   let i = 0
   while (i < args.length) {
@@ -74,6 +86,15 @@ const buildFollowCmd = ({ agent, context, msg, pageBin = 'page' }) => {
   return parts.join(' ')
 }
 
+const parseEventSpec = (rawType = '', rawPayload = null) => {
+  const str = String(rawType || '').trim()
+  const atIdx = str.lastIndexOf('@')
+  const type = atIdx > 0 ? str.slice(0, atIdx) : str
+  const version = atIdx > 0 ? str.slice(atIdx + 1) : '1.0.0'
+  const payload = rawPayload ? JSON.parse(String(rawPayload)) : {}
+  return { type, version, payload }
+}
+
 const printHelp = (sink = console.log) => {
   sink(`
 Usage: timer <command> [args...] [flags]
@@ -81,25 +102,30 @@ Usage: timer <command> [args...] [flags]
 Commands:
   set       Schedule a one-shot, interval, or cron timer
               (--in <dur> | --at <iso> | --every <dur> | --cron "<expr>")
-              (--cmd "<shell>" | --follow <agent> [--context "<ctx>"] --msg "<text>")
+              (--cmd "<shell>" | --follow <agent> [--context "<ctx>"] --msg "<text>" | --event <type[@ver]> [--payload '<json>'])
               [--id <id>] [--label <label>] [--if-missed fire|skip] [--no-watch] [--json]
   list      List active/paused timers (--all, --json)
   cancel    Cancel a timer by id (--reason "<why>")
   pause     Pause an active timer
   resume    Resume a paused timer (--in <dur> | --at <iso>)
-  log       Show recent timer events (--limit <n>, --json)
-  tick      Execute all currently due timers once and exit
-  watch     Run watcher until no active timers remain (--stay to keep alive)
+  log       Show recent schedule events (--limit <n>, --json)
+  tick      Execute due timers once (standalone --db mode)
+  watch     Run standalone watcher (--db mode; unified mode runs inside events daemon)
 
-Storage flags:
-  --db <path>   Override SQLite DB (default: $PAGE_AGENT_HOME/timers/timers.db or ~/.config/page/timers.db)
+Backend flags:
+  --events-dir <path>  Override profile events directory (default: active profile .page/events)
+  --endpoint <url>     Override events daemon endpoint (unix://... or http(s)://...)
+  --db <path>          Use standalone local SQLite DB instead of profile events daemon
+  --standalone         Force standalone local SQLite DB mode
 `)
 }
 
 const TimerCli = ({
-  storeFactory = TimerStore,
-  ensureWatcher = ensureWatcherRunning,
+  storeFactory = null,
+  ensureWatcher = null,
   watchImpl = watchTimers,
+  ensureEventsReady = ensureEventsBusReady,
+  eventsStoreFactory = createEventsTimerStore,
   scriptPath = path.resolve(__dirname, '../scripts/timer.js'),
   now = Date.now,
   env = process.env,
@@ -114,6 +140,16 @@ const TimerCli = ({
       return 0
     }
 
+    const useStandalone = Boolean(
+      flags.db ||
+      flags.standalone ||
+      env.PAGE_TIMER_DB ||
+      storeFactory ||
+      ensureWatcher ||
+      command === 'watch' ||
+      command === 'tick',
+    )
+
     const dbPath = resolveTimerDbPath({ flags, env, homeDir })
 
     if (command === 'watch') {
@@ -121,31 +157,49 @@ const TimerCli = ({
         dbPath,
         stay: Boolean(flags.stay),
         now,
-        storeFactory,
+        storeFactory: storeFactory || TimerStore,
       })
       return 0
     }
 
-    const store = storeFactory({ dbPath, now })
+    let store
+    if (useStandalone) {
+      store = (storeFactory || TimerStore)({ dbPath, now })
+    } else {
+      const conn = resolveEventsConnection({
+        eventsDir: flags['events-dir'] || null,
+        endpointFlag: flags.endpoint || null,
+        tokenFlag: flags.token || null,
+        env,
+        homeDir,
+      })
+      if (!flags['no-autostart']) {
+        await ensureEventsReady({
+          conn,
+          eventsBin: flags['events-bin'] || 'events',
+        })
+      }
+      store = eventsStoreFactory({ conn, now })
+    }
+
     try {
       if (command === 'set') {
         let cmd = flags.cmd ? String(flags.cmd) : ''
-        if (!cmd && flags.follow) {
-          const msg = flags.msg || positionals.join(' ')
+        let follow = flags.follow ? String(flags.follow) : ''
+        let msg = flags.msg ? String(flags.msg) : ''
+        let targetEvent = null
+
+        if (flags.event) {
+          targetEvent = parseEventSpec(flags.event, flags.payload)
+        } else if (!cmd && follow) {
+          msg = msg || positionals.join(' ')
           if (!msg) {
             stderr('Error: --follow requires --msg "<text>"')
             return 1
           }
-          cmd = buildFollowCmd({
-            agent: String(flags.follow),
-            context: flags.context ? String(flags.context) : '',
-            msg: String(msg),
-            pageBin: flags['page-bin'] || 'page',
-          })
-        }
-        if (!cmd) {
+        } else if (!cmd) {
           stderr(
-            'Error: specify --cmd "<shell>" or --follow <agent> --msg "<text>"',
+            'Error: specify --cmd "<shell>", --follow <agent> --msg "<text>", or --event <type>',
           )
           return 1
         }
@@ -171,11 +225,15 @@ const TimerCli = ({
           intervalMs: due.intervalMs,
           cron: due.cron,
           cmd,
+          follow,
+          context: flags.context ? String(flags.context) : '',
+          message: msg,
+          targetEvent,
           missedPolicy: flags['if-missed'] === 'skip' ? 'skip' : 'fire',
         })
 
-        if (!flags['no-watch']) {
-          ensureWatcher({ dbPath, scriptPath })
+        if (useStandalone && !flags['no-watch']) {
+          ;(ensureWatcher || ensureWatcherRunning)({ dbPath, scriptPath })
         }
 
         if (flags.json) {
@@ -267,8 +325,8 @@ const TimerCli = ({
           stderr(`Error: Timer '${id}' not found.`)
           return 1
         }
-        if (!flags['no-watch']) {
-          ensureWatcher({ dbPath, scriptPath })
+        if (useStandalone && !flags['no-watch']) {
+          ;(ensureWatcher || ensureWatcherRunning)({ dbPath, scriptPath })
         }
         stdout(`Resumed timer '${id}'`)
         return 0
@@ -276,7 +334,7 @@ const TimerCli = ({
 
       if (command === 'log') {
         const limit = flags.limit ? Number(flags.limit) : 25
-        const events = store.history(limit)
+        const events = await store.history(limit)
         if (flags.json) {
           stdout(JSON.stringify(events, null, 2))
           return 0
@@ -287,7 +345,7 @@ const TimerCli = ({
               (e) =>
                 `${e.id} ${new Date(e.timestamp).toISOString()} ${e.type} ${JSON.stringify(e.payload)}`,
             )
-            .join('\n') || 'No timer events.',
+            .join('\n') || 'No schedule events.',
         )
         return 0
       }

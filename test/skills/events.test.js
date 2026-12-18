@@ -317,4 +317,119 @@ describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, fed
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('routes inter-agent coms.interaction.emitted via --for-agent and runs schedules-plugin inside events daemon', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-ev-unified-'))
+    const cfg = loadEventsConfig({
+      dirFlag: tmp,
+      env: {},
+    })
+    cfg.schedulesConfig = { pollIntervalMs: 30 }
+    const { stop } = await runDaemonForeground({ config: cfg })
+    const out = []
+    const dispatched = []
+    const client = EventsClient({ endpoint: cfg.endpoint })
+
+    const cli = EventsCli({
+      env: { ...process.env, PAGE_EVENTS_HOME: tmp },
+      stdout: (s) => out.push(s),
+      execImpl: async (bin, args) => {
+        dispatched.push({ bin, args })
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    })
+
+    const { startHookStreams } = require('../../skills/events/lib/hooks')
+    const { DatabaseSync } = require('node:sqlite')
+
+    try {
+      await cli.run([
+        'hooks',
+        'add',
+        '--for-agent',
+        'Researcher',
+        '--context',
+        'Inbox',
+      ])
+      const { loadHooks } = require('../../skills/events/lib/hooks')
+      const streams = startHookStreams({
+        hooks: loadHooks(cfg.hooksPath),
+        client,
+        execImpl: async (bin, args) => {
+          dispatched.push({ bin, args })
+          return { exitCode: 0, stdout: '', stderr: '' }
+        },
+      })
+
+      try {
+        await new Promise((r) => setTimeout(r, 80))
+
+        // 1. Inter-agent coms message -> Researcher only (not other agents)
+        await cli.run([
+          'msg',
+          '--from',
+          'Assistant',
+          '--to',
+          'OtherAgent',
+          '--no-autostart',
+          'Ignore me',
+        ])
+        await cli.run([
+          'msg',
+          '--from',
+          'Assistant',
+          '--to',
+          'Researcher',
+          '--no-autostart',
+          'Please audit PR #99',
+        ])
+
+        await new Promise((r) => setTimeout(r, 120))
+        assert.equal(dispatched.length, 1)
+        assert.equal(dispatched[0].args[1], 'Researcher')
+        assert.ok(dispatched[0].args[4].includes('Please audit PR #99'))
+
+        // Verify communications-plugin projected into coms_interactions
+        const readDb = new DatabaseSync(cfg.dbPath, { readOnly: true })
+        try {
+          const rows = readDb
+            .prepare(`SELECT id, content FROM coms_interactions`)
+            .all()
+          assert.equal(rows.length, 2)
+        } finally {
+          readDb.close()
+        }
+
+        // 2. Unified schedules-plugin fires timer.follow.requested -> builtin router stream
+        await client.emit({
+          type: 'schedule.registered',
+          version: '1.0.0',
+          payload: {
+            scheduleId: 'sched-unified-1',
+            at: Date.now() + 20,
+            targetEvent: {
+              type: 'timer.follow.requested',
+              version: '1.0.0',
+              payload: {
+                scheduleId: 'sched-unified-1',
+                follow: 'Planner',
+                context: 'Timers',
+                message: 'Time is up!',
+              },
+            },
+          },
+        })
+
+        await new Promise((r) => setTimeout(r, 160))
+        assert.equal(dispatched.length, 2)
+        assert.equal(dispatched[1].args[1], 'Planner')
+        assert.equal(dispatched[1].args[4], 'Time is up!')
+      } finally {
+        streams.close()
+      }
+    } finally {
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

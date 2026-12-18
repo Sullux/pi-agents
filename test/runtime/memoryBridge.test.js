@@ -238,4 +238,42 @@ Build Memory v2
       path.join(repoRoot, 'pi', 'extensions', 'memory-bridge.ts'),
     )
   })
+
+  it('mirrors memory lifecycle and distillation telemetry when emitEvent is provided', async () => {
+    const emitted = []
+    const store = MemoryStore({
+      dbPath: ':memory:',
+      emitEvent: (evt) => emitted.push(evt),
+    })
+    const bridge = MemoryBridge({ store })
+
+    try {
+      bridge.onSessionStart({
+        sessionId: 'sess-tel',
+        sessionName: 'Work',
+        cwd: '/tmp/work',
+      })
+      bridge.onBeforeAgentStart({
+        prompt: 'Investigate flaky test runner behavior',
+        messageType: 'user',
+      })
+      bridge.onTurnEnd({
+        message: {
+          role: 'assistant',
+          content: 'Fixed the flaky test runner timing.',
+        },
+      })
+      await bridge.onAgentSettled({ sessionId: 'sess-tel' })
+      await bridge.onSessionCompact({
+        summary: `## Durable Memories\n- [fact] (key: ci.rule; tags: ci): Always pin test clock`,
+      })
+
+      const types = emitted.map((e) => e.type)
+      assert.ok(types.includes('memory.recorded'))
+      assert.ok(types.includes('memory.episode.captured'))
+      assert.ok(types.includes('memory.distilled'))
+    } finally {
+      await store.close()
+    }
+  })
 })

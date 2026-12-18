@@ -119,6 +119,12 @@ const loadEventsConfig = ({
       : undefined,
     heartbeatMs:
       fileData.heartbeatMs !== undefined ? Number(fileData.heartbeatMs) : 15000,
+    schedulesConfig: fileData.schedules || {},
+    emailConfig: fileData.email || null,
+    plugins: Array.isArray(fileData.plugins) ? fileData.plugins : [],
+    disableDefaultPlugins: Array.isArray(fileData.disableDefaultPlugins)
+      ? fileData.disableDefaultPlugins
+      : [],
     daemonPidPath: path.join(eventsHome, 'daemon.pid'),
     routerPidPath: path.join(eventsHome, 'router.pid'),
     hooksPath: path.join(eventsHome, 'subscriptions.yaml'),

@@ -62,6 +62,16 @@ $MEM log --limit 20
 $MEM export
 ```
 
+## Event Bus Telemetry & Reactive Hooks
+
+When a profile `events` daemon is running (`events.sock` or `PAGE_EVENTS_URL`), `memory` mirrors lifecycle (`memory.recorded`, `memory.updated`, `memory.forgotten`, `memory.recalled`, `memory.attended`) and `memory-bridge` (`memory.episode.captured`, `memory.distilled`) telemetry best-effort onto the bus without blocking standalone operation.
+
+To feed other domain events (such as `email.allowed`) into long-term memory without cross-skill coupling, register an `events` hook:
+
+```bash
+events hooks add --id email-to-memory --type email.allowed --exec "memory record \"Allowed email from {{from}}: {{subject}}\" --key email:{{emailId}} --tags email"
+```
+
 ## When to Record Memory
 
 - User preferences, recurring corrections, or communication rules

@@ -207,4 +207,64 @@ describe('Phase 3 Step 2: skills/timer (event-sourced scheduler)', () => {
     assert.equal(await cli.run(['cancel', 'w1']), 0)
     assert.deepEqual(err, [])
   })
+
+  it('supports --event targets and unified events daemon mode via schedules-plugin', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-timer-ev-'))
+    const { loadEventsConfig } = require('../../skills/events/lib/config')
+    const {
+      runDaemonForeground,
+    } = require('../../skills/events/lib/daemonManager')
+    const cfg = loadEventsConfig({ dirFlag: tmp, env: {} })
+    const { stop } = await runDaemonForeground({ config: cfg })
+    const out = []
+    const err = []
+
+    const cli = TimerCli({
+      env: { ...process.env, PAGE_EVENTS_HOME: tmp },
+      stdout: (m) => out.push(m),
+      stderr: (m) => err.push(m),
+    })
+
+    try {
+      const code = await cli.run([
+        'set',
+        '--id',
+        'ev-tmr-1',
+        '--in',
+        '10m',
+        '--event',
+        'custom.ping@1.0.0',
+        '--payload',
+        '{"ok":true}',
+        '--label',
+        'Ping bus',
+        '--no-autostart',
+        '--json',
+      ])
+      assert.equal(code, 0)
+      const created = JSON.parse(out[0])
+      assert.equal(created.id, 'ev-tmr-1')
+      assert.equal(created.targetEvent.type, 'custom.ping')
+      assert.deepEqual(created.targetEvent.payload, { ok: true })
+
+      out.length = 0
+      assert.equal(await cli.run(['list', '--json']), 0)
+      const items = JSON.parse(out[0])
+      assert.equal(items.length, 1)
+      assert.equal(items[0].id, 'ev-tmr-1')
+
+      out.length = 0
+      assert.equal(await cli.run(['log', '--json']), 0)
+      const evts = JSON.parse(out[0])
+      assert.ok(evts.some((e) => e.type === 'schedule.registered'))
+
+      assert.equal(await cli.run(['pause', 'ev-tmr-1']), 0)
+      assert.equal(await cli.run(['resume', 'ev-tmr-1']), 0)
+      assert.equal(await cli.run(['cancel', 'ev-tmr-1', '--reason', 'done']), 0)
+      assert.deepEqual(err, [])
+    } finally {
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

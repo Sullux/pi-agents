@@ -1,17 +1,21 @@
-# Next Steps: Ontologies, Event Integration, & Remaining Bridges
+# Next Steps: Remaining Channel Bridges & CLI Polish
 
 ## Current Baseline
 
 `page` core is a decoupled, general-purpose runtime and control plane for persistent Pi agents:
 
 - **Runtime & Control Plane**: Named contexts (`page context`), Unix-socket FIFO control (`steer` / `follow` / `interrupt` / `inspect` / `last`), YAML template cascade (`page set` / `page settings ls`), multi-root `AGENTS.md` walk (`context-roots.ts`), and mid-run `turn_end` compaction (`auto-compact.ts`).
-- **Decoupled Skill Packs (`skills/`, `page skills`)**: Self-contained `skills/coordinate`, `skills/timer`, `skills/memory`, `skills/email`, and `skills/events` backed by `@sullux/event-engine`.
-- **Selective Memory v2 (`skills/memory` + `pi/extensions/memory-bridge.ts`)**: Snippet-first FTS5 retrieval, blended scoring, temporal navigation, live-window exclusion, implicit episode capture, and compaction-time distillation.
-- **Event Bus Skill (`skills/events`)**: Profile-scoped `@sullux/event-engine-daemon` + `@sullux/event-engine-api-plugin` (UDS + HTTP/SSE), durable SSE `hooks`/`router` dispatching structured YAML `page follow` envelopes, `query`, `emit`, and cross-engine federation.
+- **Unified Event Bus (`skills/events`)**: Profile-scoped `@sullux/event-engine-daemon` + `@sullux/event-engine-api-plugin` (UDS + HTTP/SSE) hosting `@sullux/event-engine-schedules-plugin`, `@sullux/event-engine-communications-plugin`, and optional `@sullux/event-engine-email-plugin`, plus durable SSE `hooks`/`router` and `events msg` inter-agent messaging over `coms.interaction.emitted`.
+- **Event-Sourced Skill Packs (`skills/`, `page skills`)**:
+  - `skills/timer`: Wired onto `@sullux/event-engine-schedules-plugin` and the profile `events` daemon (`--event`, `--follow`, `--cmd`, plus `--standalone` local SQLite).
+  - `skills/email`: Unified onto `@sullux/event-engine-communications-plugin` (`coms_*` + FTS5 + `coms_drafts`) and `@sullux/event-engine-email-plugin` (`email_messages`, `email_sync_state`), layered with local `email-triage` quarantine/allowlist projections, `email flag`, `email folder create`, and `--events` bus mirroring.
+  - `skills/memory` & `pi/extensions/memory-bridge.ts`: Snippet-first FTS5 retrieval, blended scoring, temporal navigation, live-window exclusion, implicit episode capture, compaction distillation, and best-effort `memory.*` bus telemetry.
+  - `skills/coordinate`: Standalone GitHub collaboration loop (`coord` + `gh-loop`).
 
 ---
 
 ## Up Next
 
-- **Ontology & Event-Bus Integration Across Skills**:
-  - Wire `skills/email` (and future `skills/chat` `message.sent@1.0.0`, WhatsApp, webhook adapters) onto `skills/events` + shared event ontologies so cross-process decisions (`email.allowed`, `email.quarantined`, inter-agent messages) push with `<1ms` SSE latency.
+- **Additional Transport Bridges**: WhatsApp, Slack, and webhook adapters onto `@sullux/event-engine-communications-plugin` (`coms.channel`, `coms.conversation`, `coms.interaction.emitted`, `coms.draft.*`).
+- **`page tail`**: Live session output tailing CLI command.
+- **Coordinate Split (Future)**: Optional separation of `gh-coordinate` from generic bus-based `coordinate`.

@@ -1,15 +1,25 @@
 const fs = require('node:fs')
 const path = require('node:path')
+const { EventsEngine } = require('@sullux/event-engine')
 const { SqliteDb } = require('@sullux/event-engine/db/sqlite')
-const { createEmailEngine } = require('./events')
-const { normalizeMessage } = require('./normalize')
+const communicationsPlugin = require('@sullux/event-engine-communications-plugin')
+const { emailPluginFactory } = require('@sullux/event-engine-email-plugin')
 const {
-  deriveDraftId,
-  deriveEmailId,
-  initEmailSchema,
-  mapEmailRow,
-} = require('./schema')
+  deriveChannelId,
+  deriveInteractionId,
+} = require('@sullux/event-engine-email-plugin/lib/bridge')
+const { normalizeMessage } = require('./normalize')
+const { deriveDraftId, deriveEmailId } = require('./schema')
 const { extractSnippet, sliceLines } = require('./snippet')
+const { createTriagePlugin } = require('./triagePlugin')
+
+const parseJsonSafe = (raw, fallback) => {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return fallback
+  }
+}
 
 const tokenizeFts = (raw = '') =>
   String(raw || '')
@@ -20,15 +30,117 @@ const tokenizeFts = (raw = '') =>
     .map((part) => `"${part}"`)
     .join(' ')
 
-const EmailStore = ({ dbPath, now = Date.now }) => {
+const extractBodyFromComsContent = (contentJson) => {
+  const nodes = parseJsonSafe(contentJson, [])
+  if (!Array.isArray(nodes)) return ''
+  return (
+    nodes.find((c) => c?.type === 'text/markdown')?.value ||
+    nodes.find((c) => c?.type === 'text/plain')?.value ||
+    ''
+  )
+}
+
+const mapJoinedEmailRow = (row) => {
+  if (!row) return null
+  const bodyMd =
+    extractBodyFromComsContent(row.coms_content) || row.body_raw || ''
+  return {
+    id: row.email_id,
+    interactionId: row.interaction_id,
+    seq: Number(row.seq || 0),
+    account: row.account || 'default',
+    folder: row.msg_folder || row.folder || 'INBOX',
+    uidValidity: Number(row.msg_uid_validity ?? row.uid_validity ?? 0),
+    uid: Number(row.msg_uid ?? row.uid ?? 0),
+    messageId: row.message_id || '',
+    conversationId: row.coms_conversation_id || row.conversation_id || '',
+    inReplyTo: row.in_reply_to || '',
+    references: parseJsonSafe(row.references_json, []),
+    fromAddress: row.from_address || '',
+    fromName: row.from_name || '',
+    to: parseJsonSafe(row.to_json, []),
+    cc: parseJsonSafe(row.cc_json, []),
+    subject: row.subject || row.coms_title || '',
+    normalizedSubject: row.normalized_subject || '',
+    bodyMarkdown: bodyMd,
+    bodyRaw: row.body_raw || '',
+    flags: parseJsonSafe(row.msg_flags_json || row.flags_json, []),
+    receivedAt: Number(row.received_at || 0),
+    trustStatus: row.trust_status || 'pending',
+    quarantineReason: row.quarantine_reason || '',
+    triageSummary: row.triage_summary || '',
+    decidedBy: row.decided_by || '',
+    decidedAt: Number(row.decided_at || 0),
+    deletedAt: Number(row.deleted_at || 0),
+  }
+}
+
+const EmailStore = ({
+  dbPath,
+  now = Date.now,
+  accountConfig = {},
+  eventsClient = null,
+} = {}) => {
   if (dbPath && dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true })
   }
 
   const db = SqliteDb({ dbPath: dbPath || ':memory:' })
   const rawDb = db._getDb()
-  initEmailSchema(rawDb)
-  const engine = createEmailEngine({ db, rawDb, now })
+  const emailPlugin = emailPluginFactory({ config: accountConfig })
+  const triagePlugin = createTriagePlugin({ now })
+
+  communicationsPlugin.applySchema(db)
+  emailPlugin.applySchema(db)
+  triagePlugin.applySchema(db)
+
+  const engine = EventsEngine({
+    db,
+    plugins: [
+      communicationsPlugin,
+      {
+        name: emailPlugin.name,
+        definitions: emailPlugin.definitions,
+        upcasters: emailPlugin.upcasters,
+        projections: emailPlugin.projections,
+        sideEffects: (emailPlugin.sideEffects || [])
+          .filter(
+            (eff) =>
+              eff.predicate === 'email.received' ||
+              eff.predicate === 'coms.interaction.dispatch.requested' ||
+              eff.predicate === 'coms.draft.save.requested' ||
+              eff.predicate === 'coms.draft.discard.requested',
+          )
+          .map((eff) => ({
+            ...eff,
+            handler: (evt, ctx) =>
+              eff.handler(evt, {
+                ...ctx,
+                engine,
+                db,
+                rawDb,
+                context: { ...(ctx?.context || {}), config: accountConfig },
+              }),
+          })),
+      },
+      triagePlugin,
+    ],
+    nowFn: now,
+  })
+
+  const ingress = async (evt) => {
+    const receipt = await engine.ingress(evt)
+    if (eventsClient && receipt.status !== 'duplicate') {
+      await eventsClient.emit({
+        ...evt,
+        id: receipt.id,
+        partitionKey: receipt.partitionKey,
+        deduplicationId: receipt.deduplicationId || receipt.id,
+        timestamp: receipt.timestamp,
+      })
+    }
+    return receipt
+  }
 
   const isAllowlisted = (emailAddress = '') => {
     const clean = String(emailAddress || '')
@@ -36,19 +148,38 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
       .toLowerCase()
     if (!clean) return false
     const domain = clean.includes('@') ? `@${clean.split('@')[1]}` : ''
-    const rows = rawDb.prepare(`SELECT pattern FROM allowlist`).all()
+    const rows = rawDb.prepare(`SELECT pattern FROM email_allowlist`).all()
     return rows.some(
       (r) => r.pattern === clean || (domain && r.pattern === domain),
     )
   }
 
+  const BASE_SELECT = `
+    SELECT t.*,
+           i.content AS coms_content,
+           i.conversation_id AS coms_conversation_id,
+           c.title AS coms_title,
+           m.folder AS msg_folder,
+           m.uid AS msg_uid,
+           m.uid_validity AS msg_uid_validity,
+           m.flags_json AS msg_flags_json
+    FROM email_triage t
+    LEFT JOIN coms_interactions i ON i.id = t.interaction_id
+    LEFT JOIN coms_conversations c ON c.id = i.conversation_id
+    LEFT JOIN email_messages m ON m.account = t.account AND m.message_id = t.message_id AND m.uid > 0
+  `
+
   const get = (idOrMsgId, { lines = null } = {}) => {
     const clean = String(idOrMsgId || '').trim()
     const row = rawDb
-      .prepare(`SELECT * FROM emails WHERE id = ? OR message_id = ? LIMIT 1`)
-      .get(clean, clean)
+      .prepare(
+        `${BASE_SELECT}
+         WHERE t.email_id = ? OR t.interaction_id = ? OR t.message_id = ?
+         LIMIT 1`,
+      )
+      .get(clean, clean, clean)
     if (!row) return null
-    const mapped = mapEmailRow(row)
+    const mapped = mapJoinedEmailRow(row)
     if (lines) {
       const sliced = sliceLines(mapped.bodyMarkdown || mapped.bodyRaw, lines)
       return {
@@ -80,35 +211,30 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
       let moved = false
       let flagsChanged = false
       if (norm.folder && existing.folder !== norm.folder) {
-        await engine.ingress({
+        await ingress({
           type: 'email.moved',
           version: '1.0.0',
           payload: {
-            emailId: id,
             account: norm.account,
+            messageId: existing.messageId,
             fromFolder: existing.folder,
             toFolder: norm.folder,
             uid: norm.uid,
             uidValidity: norm.uidValidity,
-            messageId: existing.messageId,
-            from: existing.fromAddress,
-            subject: existing.subject,
           },
         })
         moved = true
       }
       if (JSON.stringify(existing.flags) !== JSON.stringify(norm.flags)) {
-        await engine.ingress({
+        await ingress({
           type: 'email.flags.changed',
           version: '1.0.0',
           payload: {
-            emailId: id,
             account: norm.account,
             folder: norm.folder,
             uid: norm.uid,
+            messageId: existing.messageId,
             flags: norm.flags,
-            from: existing.fromAddress,
-            subject: existing.subject,
           },
         })
         flagsChanged = true
@@ -129,12 +255,56 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
         : 'archived'
       : 'pending'
 
-    await engine.ingress({
+    const fromHeader = norm.fromName
+      ? `${norm.fromName} <${norm.fromAddress}>`
+      : norm.fromAddress || 'unknown@email.com'
+
+    await ingress({
       type: 'email.received',
       version: '1.0.0',
       payload: {
-        id,
-        ...norm,
+        account: norm.account,
+        messageId: norm.messageId,
+        from: fromHeader,
+        to: norm.to,
+        cc: norm.cc,
+        subject: norm.subject,
+        date: norm.receivedAt,
+        receivedAt: norm.receivedAt,
+        ...(norm.inReplyTo ? { inReplyTo: norm.inReplyTo } : {}),
+        references: norm.references,
+        text: norm.bodyMarkdown || norm.bodyRaw || '',
+        folder: norm.folder,
+        uid: Number(norm.uid || 0),
+        uidValidity: Number(norm.uidValidity || 0),
+        flags: norm.flags,
+      },
+    })
+
+    const interactionId = deriveInteractionId(norm.messageId)
+    await ingress({
+      type: 'email.triage.recorded',
+      version: '1.0.0',
+      payload: {
+        emailId: id,
+        interactionId,
+        account: norm.account,
+        folder: norm.folder,
+        uidValidity: norm.uidValidity,
+        uid: norm.uid,
+        messageId: norm.messageId,
+        conversationId: norm.conversationId,
+        inReplyTo: norm.inReplyTo,
+        references: norm.references,
+        fromAddress: norm.fromAddress,
+        fromName: norm.fromName,
+        to: norm.to,
+        cc: norm.cc,
+        subject: norm.subject,
+        normalizedSubject: norm.normalizedSubject,
+        bodyRaw: norm.bodyRaw,
+        flags: norm.flags,
+        receivedAt: norm.receivedAt,
         trustStatus: initialTrust,
         decidedBy: backfill && allowlisted ? 'allowlist' : '',
         decidedAt: backfill && allowlisted ? now() : 0,
@@ -143,7 +313,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
 
     let trustStatus = initialTrust
     if (!backfill && autoAllowAllowlist && allowlisted) {
-      await engine.ingress({
+      await ingress({
         type: 'email.allowed',
         version: '1.0.0',
         payload: {
@@ -163,6 +333,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
 
     return {
       id,
+      interactionId,
       status: trustStatus,
       created: true,
       moved: false,
@@ -176,7 +347,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
   ) => {
     const email = get(idOrMsgId)
     if (!email) throw new Error(`Email not found: ${idOrMsgId}`)
-    await engine.ingress({
+    await ingress({
       type: 'email.allowed',
       version: '1.0.0',
       payload: {
@@ -209,7 +380,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
         'Quarantine requires --summary describing the email safely',
       )
     }
-    await engine.ingress({
+    await ingress({
       type: 'email.quarantined',
       version: '1.0.0',
       payload: {
@@ -234,19 +405,16 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
   ) => {
     const email = get(idOrMsgId)
     if (!email) throw new Error(`Email not found: ${idOrMsgId}`)
-    await engine.ingress({
+    await ingress({
       type: 'email.moved',
       version: '1.0.0',
       payload: {
-        emailId: email.id,
         account: email.account,
+        messageId: email.messageId,
         fromFolder: email.folder,
         toFolder,
-        uid,
-        uidValidity,
-        messageId: email.messageId,
-        from: email.fromAddress,
-        subject: email.subject,
+        uid: Number(uid || email.uid || 0),
+        uidValidity: Number(uidValidity || email.uidValidity || 0),
       },
     })
     return get(email.id)
@@ -255,20 +423,27 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
   const recordFlagsChanged = async (idOrMsgId, { flags = [] } = {}) => {
     const email = get(idOrMsgId)
     if (!email) throw new Error(`Email not found: ${idOrMsgId}`)
-    await engine.ingress({
+    await ingress({
       type: 'email.flags.changed',
       version: '1.0.0',
       payload: {
-        emailId: email.id,
         account: email.account,
         folder: email.folder,
-        uid: email.uid,
+        uid: Number(email.uid || 0),
+        messageId: email.messageId,
         flags,
-        from: email.fromAddress,
-        subject: email.subject,
       },
     })
     return get(email.id)
+  }
+
+  const recordFolderCreated = async ({ account = 'default', folder }) => {
+    await ingress({
+      type: 'email.folder.created',
+      version: '1.0.0',
+      payload: { account, folder },
+    })
+    return { account, folder }
   }
 
   const recordDraft = async ({
@@ -283,23 +458,99 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
     body = '',
     messageId = '',
   }) => {
-    await engine.ingress({
-      type: 'email.draft.created',
+    const senderChanId = deriveChannelId('email', account)
+    await ingress({
+      type: 'coms.channel.created',
+      version: '1.0.0',
+      payload: { id: senderChanId, type: 'email', address: account },
+    })
+
+    const recipients = []
+    for (const addr of to) {
+      const chId = deriveChannelId('email', addr)
+      await ingress({
+        type: 'coms.channel.created',
+        version: '1.0.0',
+        payload: { id: chId, type: 'email', address: addr },
+      })
+      recipients.push({ channelId: chId, role: 'to' })
+    }
+    for (const addr of cc) {
+      const chId = deriveChannelId('email', addr)
+      await ingress({
+        type: 'coms.channel.created',
+        version: '1.0.0',
+        payload: { id: chId, type: 'email', address: addr },
+      })
+      recipients.push({ channelId: chId, role: 'cc' })
+    }
+
+    const replyTarget = inReplyToEmailId ? get(inReplyToEmailId) : null
+    const providerDraftId = imapUid > 0 ? `${folder}:${imapUid}` : undefined
+
+    await ingress({
+      type: 'coms.draft.saved',
       version: '1.0.0',
       payload: {
-        draftId,
-        account,
-        folder,
-        imapUid,
-        inReplyToEmailId,
-        to,
-        cc,
-        subject,
-        body,
-        messageId,
+        id: draftId,
+        ...(replyTarget?.conversationId
+          ? { conversationId: replyTarget.conversationId }
+          : {}),
+        channelId: senderChanId,
+        recipients,
+        ...(replyTarget?.interactionId
+          ? { replyToInteractionId: replyTarget.interactionId }
+          : {}),
+        content: [{ type: 'text/markdown', value: body || '' }],
+        meta: {
+          account,
+          folder,
+          imapUid,
+          subject,
+          to,
+          cc,
+          inReplyToEmailId,
+          messageId,
+        },
+        ...(providerDraftId ? { providerDraftId } : {}),
+        status: imapUid > 0 ? 'synced' : 'local',
       },
     })
-    return rawDb.prepare(`SELECT * FROM drafts WHERE id = ?`).get(draftId)
+
+    if (imapUid > 0) {
+      await ingress({
+        type: 'email.draft.created',
+        version: '1.0.0',
+        payload: {
+          account,
+          folder,
+          uid: imapUid,
+          messageId: messageId || `<${draftId}@page-email>`,
+          to,
+          ...(cc.length > 0 ? { cc } : {}),
+          subject,
+          ...(replyTarget?.messageId
+            ? { inReplyTo: replyTarget.messageId }
+            : {}),
+          comsDraftId: draftId,
+        },
+      })
+    }
+
+    const row = rawDb
+      .prepare(`SELECT * FROM coms_drafts WHERE id = ?`)
+      .get(draftId)
+    const meta = parseJsonSafe(row?.meta, {})
+    return {
+      ...row,
+      account: meta.account || account,
+      folder: meta.folder || folder,
+      imap_uid: Number(meta.imapUid || imapUid || 0),
+      subject: meta.subject || subject,
+      to: meta.to || to,
+      cc: meta.cc || cc,
+      body: body || '',
+    }
   }
 
   const recordSent = async ({
@@ -307,13 +558,77 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
     account = 'default',
     messageId = '',
     to = [],
+    cc = [],
     subject = '',
+    body = '',
     inReplyToEmailId = '',
   }) => {
-    await engine.ingress({
+    const replyTarget = inReplyToEmailId ? get(inReplyToEmailId) : null
+    await ingress({
       type: 'email.sent',
       version: '1.0.0',
-      payload: { draftId, account, messageId, to, subject, inReplyToEmailId },
+      payload: {
+        account,
+        ...(messageId ? { messageId } : {}),
+        from: account,
+        to,
+        ...(cc.length > 0 ? { cc } : {}),
+        subject,
+        text: body || '',
+        ...(replyTarget?.messageId ? { inReplyTo: replyTarget.messageId } : {}),
+      },
+    })
+
+    const senderChanId = deriveChannelId('email', account)
+    const convId =
+      replyTarget?.conversationId ||
+      `conv-${deriveEmailId({ account, messageId })}`
+    const interactionId = deriveInteractionId(messageId || `${Date.now()}`)
+    const recipients = to.map((addr) => ({
+      channelId: deriveChannelId('email', addr),
+      role: 'to',
+    }))
+
+    await ingress({
+      type: 'coms.channel.created',
+      version: '1.0.0',
+      payload: { id: senderChanId, type: 'email', address: account },
+    })
+    await ingress({
+      type: 'coms.conversation.created',
+      version: '1.0.0',
+      payload: {
+        id: convId,
+        title: subject || '(no subject)',
+        status: 'active',
+        tags: ['email'],
+      },
+    })
+    await ingress({
+      type: 'coms.interaction.emitted',
+      version: '1.0.0',
+      payload: {
+        id: interactionId,
+        conversationId: convId,
+        channelId: senderChanId,
+        recipients,
+        ...(replyTarget?.interactionId
+          ? { replyToInteractionId: replyTarget.interactionId }
+          : {}),
+        ...(messageId ? { providerUniqueId: messageId } : {}),
+        occurredAt: now(),
+        tags: ['email', 'Sent'],
+        content: [{ type: 'text/markdown', value: body || '' }],
+      },
+    })
+    await ingress({
+      type: 'coms.interaction.delivered',
+      version: '1.0.0',
+      payload: {
+        interactionId,
+        deliveredAt: now(),
+        ...(draftId ? { draftId } : {}),
+      },
     })
   }
 
@@ -323,7 +638,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
       .toLowerCase()
     if (!clean) throw new Error('Allowlist pattern is required')
     const scope = clean.startsWith('@') ? 'domain' : 'sender'
-    await engine.ingress({
+    await ingress({
       type: 'email.allowlist.added',
       version: '1.0.0',
       payload: { pattern: clean, scope, note },
@@ -335,7 +650,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
     const clean = String(pattern || '')
       .trim()
       .toLowerCase()
-    await engine.ingress({
+    await ingress({
       type: 'email.allowlist.removed',
       version: '1.0.0',
       payload: { pattern: clean },
@@ -344,7 +659,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
   }
 
   const listAllowlist = () =>
-    rawDb.prepare(`SELECT * FROM allowlist ORDER BY added_at DESC`).all()
+    rawDb.prepare(`SELECT * FROM email_allowlist ORDER BY added_at DESC`).all()
 
   const search = ({
     query = '',
@@ -356,36 +671,41 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
     snippetChars = 240,
   } = {}) => {
     const ftsQuery = tokenizeFts(query)
-    const where = ['e.deleted_at = 0']
+    const where = ['t.deleted_at = 0']
     const params = []
     if (account) {
-      where.push('e.account = ?')
+      where.push('t.account = ?')
       params.push(account)
     }
     if (folder) {
-      where.push('e.folder = ?')
+      where.push('COALESCE(m.folder, t.folder) = ?')
       params.push(folder)
     }
     if (from) {
-      where.push('LOWER(e.from_address) LIKE ?')
+      where.push('LOWER(t.from_address) LIKE ?')
       params.push(`%${String(from).toLowerCase()}%`)
     }
     if (trustStatus) {
-      where.push('e.trust_status = ?')
+      where.push('t.trust_status = ?')
       params.push(trustStatus)
     }
 
     const sql = ftsQuery
-      ? `SELECT e.*, bm25(emails_fts) AS rank
-         FROM emails_fts f
-         JOIN emails e ON e.id = f.id
-         WHERE emails_fts MATCH ? AND ${where.join(' AND ')}
-         ORDER BY rank ASC, e.received_at DESC
+      ? `SELECT t.*, i.content AS coms_content, i.conversation_id AS coms_conversation_id,
+                c.title AS coms_title, m.folder AS msg_folder, m.uid AS msg_uid,
+                m.uid_validity AS msg_uid_validity, m.flags_json AS msg_flags_json,
+                bm25(coms_interactions_fts) AS rank
+         FROM coms_interactions_fts f
+         JOIN email_triage t ON t.interaction_id = f.interaction_id
+         LEFT JOIN coms_interactions i ON i.id = t.interaction_id
+         LEFT JOIN coms_conversations c ON c.id = i.conversation_id
+         LEFT JOIN email_messages m ON m.account = t.account AND m.message_id = t.message_id AND m.uid > 0
+         WHERE coms_interactions_fts MATCH ? AND ${where.join(' AND ')}
+         ORDER BY rank ASC, t.received_at DESC
          LIMIT ?`
-      : `SELECT e.*, 0 AS rank
-         FROM emails e
+      : `${BASE_SELECT}
          WHERE ${where.join(' AND ')}
-         ORDER BY e.received_at DESC
+         ORDER BY t.received_at DESC
          LIMIT ?`
 
     const rows = rawDb
@@ -393,7 +713,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
       .all(...(ftsQuery ? [ftsQuery, ...params, limit] : [...params, limit]))
 
     return rows.map((row) => {
-      const mapped = mapEmailRow(row)
+      const mapped = mapJoinedEmailRow(row)
       const sourceText =
         mapped.trustStatus === 'quarantined'
           ? mapped.triageSummary || '[quarantined]'
@@ -401,6 +721,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
       const snip = extractSnippet(sourceText, query, snippetChars)
       return {
         id: mapped.id,
+        interactionId: mapped.interactionId,
         account: mapped.account,
         folder: mapped.folder,
         uid: mapped.uid,
@@ -423,18 +744,18 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
     const convId = direct ? direct.conversationId : clean
     const rows = rawDb
       .prepare(
-        `SELECT * FROM emails
-         WHERE conversation_id = ? AND deleted_at = 0
-         ORDER BY received_at ASC`,
+        `${BASE_SELECT}
+         WHERE (i.conversation_id = ? OR t.conversation_id = ?) AND t.deleted_at = 0
+         ORDER BY t.received_at ASC`,
       )
-      .all(convId)
-    return rows.map(mapEmailRow)
+      .all(convId, convId)
+    return rows.map(mapJoinedEmailRow)
   }
 
   const getSyncState = (account, folder) =>
     rawDb
       .prepare(
-        `SELECT * FROM folder_sync_state WHERE account = ? AND folder = ?`,
+        `SELECT * FROM email_sync_state WHERE account = ? AND folder = ?`,
       )
       .get(account, folder) || null
 
@@ -446,7 +767,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
     highestUid = 0,
     backfillDone = false,
   }) => {
-    await engine.ingress({
+    await ingress({
       type: 'email.sync.checkpoint',
       version: '1.0.0',
       payload: {
@@ -464,9 +785,14 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
   const listActiveFolderUids = (account, folder) =>
     rawDb
       .prepare(
-        `SELECT id, uid, flags_json, message_id, from_address, subject
-         FROM emails
-         WHERE account = ? AND folder = ? AND uid > 0 AND deleted_at = 0`,
+        `SELECT t.email_id AS id,
+                COALESCE(m.uid, t.uid) AS uid,
+                COALESCE(m.flags_json, t.flags_json) AS flags_json,
+                t.message_id, t.from_address, t.subject
+         FROM email_triage t
+         LEFT JOIN email_messages m ON m.account = t.account AND m.message_id = t.message_id AND m.uid > 0
+         WHERE t.account = ? AND COALESCE(m.folder, t.folder) = ?
+           AND COALESCE(m.uid, t.uid) > 0 AND t.deleted_at = 0`,
       )
       .all(account, folder)
 
@@ -499,25 +825,24 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
   const getDispatchCursor = (subscriptionId) => {
     const row = rawDb
       .prepare(
-        `SELECT last_event_seq FROM dispatch_cursors WHERE subscription_id = ?`,
+        `SELECT last_event_seq FROM email_dispatch_cursors WHERE subscription_id = ?`,
       )
       .get(subscriptionId)
     return Number(row?.last_event_seq || 0)
   }
 
-  const setDispatchCursor = (subscriptionId, lastEventSeq) => {
-    rawDb
-      .prepare(
-        `INSERT INTO dispatch_cursors (subscription_id, last_event_seq, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(subscription_id) DO UPDATE SET
-           last_event_seq = excluded.last_event_seq,
-           updated_at = excluded.updated_at`,
-      )
-      .run(subscriptionId, Number(lastEventSeq), now())
+  const setDispatchCursor = async (subscriptionId, lastEventSeq) => {
+    await ingress({
+      type: 'email.dispatch.checkpoint',
+      version: '1.0.0',
+      payload: {
+        subscriptionId: String(subscriptionId),
+        lastEventSeq: Number(lastEventSeq || 0),
+      },
+    })
   }
 
-  const close = () => db.close()
+  const close = () => engine.close()
 
   return {
     rawDb,
@@ -529,6 +854,7 @@ const EmailStore = ({ dbPath, now = Date.now }) => {
     quarantineEmail,
     recordMove,
     recordFlagsChanged,
+    recordFolderCreated,
     recordDraft,
     recordSent,
     addAllowlist,

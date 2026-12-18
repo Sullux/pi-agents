@@ -1,6 +1,11 @@
 const { Imap } = require('@sullux/email-client')
 const { loadEmailConfig, resolveEmailDbPath } = require('./config')
 const { importFromComsDb, readComsInteractions } = require('./comsAdapter')
+const {
+  ensureEventsBusReady,
+  requestEventsApi,
+  resolveEventsEndpoint,
+} = require('./eventsBridge')
 const { buildDefaultSubscriptions } = require('./router')
 const { EmailStore } = require('./store')
 const {
@@ -41,6 +46,11 @@ const VALUE_REQUIRED_FLAGS = new Set([
   'since',
   'type',
   'page-bin',
+  'add',
+  'remove',
+  'endpoint',
+  'events-dir',
+  'token',
 ])
 
 const parseEmailArgs = (argv = []) => {
@@ -92,6 +102,8 @@ Commands:
     [--lines <start..end>] [--raw]
   thread <id|conversationId>      Show all messages in a conversation thread
   folders                         List remote IMAP folders
+  folder create <name>            Create a new IMAP folder (IMAP CREATE)
+  flag <id> [--add f] [--remove f] Add or remove IMAP flags (e.g. \\Seen, \\Flagged)
   allow <id> [--reason <text>]    Mark pending/quarantined email allowed & emit email.allowed
   quarantine <id> --summary <txt> Quarantine untrusted email with safe abstract summary
     [--reason <text>]
@@ -107,6 +119,8 @@ Global Options:
   --db <path>       SQLite path (default: $PAGE_AGENT_HOME/email/email.db)
   --config <path>   YAML/JSON config path
   --account <addr>  Select configured account
+  --events          Mirror emitted email/coms events to profile events daemon
+  --endpoint <url>  Explicit events daemon endpoint (unix://... or http(s)://...)
   --json            JSON output
 `
 
@@ -150,7 +164,37 @@ const EmailCli = ({
     if (flags['coms-db']) config.comsDb = flags['coms-db']
     const account = selectAccount(config, flags.account)
     const dbPath = resolveEmailDbPath({ dbPath: flags.db || null, env })
-    const store = EmailStore({ dbPath, now })
+    let eventsClient = null
+    if (flags.events || flags.endpoint || env.PAGE_EMAIL_EVENTS === '1') {
+      const conn = resolveEventsEndpoint({
+        eventsDir: flags['events-dir'] || null,
+        endpointFlag: flags.endpoint || null,
+        tokenFlag: flags.token || null,
+        env,
+      })
+      if (!flags['no-autostart']) {
+        await ensureEventsBusReady({
+          conn,
+          eventsBin: flags['events-bin'] || 'events',
+        })
+      }
+      eventsClient = {
+        emit: (evt) =>
+          requestEventsApi({
+            endpoint: conn.endpoint,
+            token: conn.token,
+            method: 'POST',
+            reqPath: '/events',
+            body: evt,
+          }),
+      }
+    }
+    const store = EmailStore({
+      dbPath,
+      now,
+      accountConfig: { accounts: config.accounts },
+      eventsClient,
+    })
 
     try {
       if (cmd === 'sync') {
@@ -363,6 +407,82 @@ const EmailCli = ({
           flags.json
             ? `${JSON.stringify(folders, null, 2)}\n`
             : folders.map((f) => `${f.name}\n`).join(''),
+        )
+        return 0
+      }
+
+      if (cmd === 'folder') {
+        const sub = positionals[1]
+        const folderName = positionals[2]
+        if (sub !== 'create' || !folderName) {
+          throw new Error('Usage: email folder create <name>')
+        }
+        const imap = imapImpl(account.imap)
+        if (typeof imap.createFolder !== 'function') {
+          throw new Error('IMAP client does not support createFolder')
+        }
+        await imap.createFolder(folderName)
+        const res = await store.recordFolderCreated({
+          account: account.emailAddress,
+          folder: folderName,
+        })
+        stdout(
+          flags.json
+            ? `${JSON.stringify(res)}\n`
+            : `Created folder '${folderName}'\n`,
+        )
+        return 0
+      }
+
+      if (cmd === 'flag') {
+        const id = positionals[1]
+        if (!id) {
+          throw new Error(
+            'Usage: email flag <id> [--add <flags>] [--remove <flags>]',
+          )
+        }
+        const email = store.get(id)
+        if (!email) throw new Error(`Email not found: ${id}`)
+        const toAdd = splitCsv(flags.add)
+        const toRemove = splitCsv(flags.remove)
+        if (toAdd.length === 0 && toRemove.length === 0) {
+          throw new Error('Specify --add <flags> and/or --remove <flags>')
+        }
+        const imap = imapImpl(account.imap)
+        if (
+          email.uid > 0 &&
+          account.imap?.host &&
+          typeof imap.setFlags === 'function'
+        ) {
+          if (toAdd.length > 0) {
+            await imap.setFlags({
+              folder: email.folder,
+              uid: email.uid,
+              flags: toAdd,
+              mode: 'add',
+            })
+          }
+          if (toRemove.length > 0) {
+            await imap.setFlags({
+              folder: email.folder,
+              uid: email.uid,
+              flags: toRemove,
+              mode: 'remove',
+            })
+          }
+        }
+        const removeSet = new Set(toRemove)
+        const nextFlags = [
+          ...new Set([
+            ...(email.flags || []).filter((f) => !removeSet.has(f)),
+            ...toAdd,
+          ]),
+        ]
+        const updated = await store.recordFlagsChanged(id, { flags: nextFlags })
+        stdout(
+          flags.json
+            ? `${JSON.stringify(updated, null, 2)}\n`
+            : `Updated flags on ${updated.id}: ${JSON.stringify(updated.flags)}\n`,
         )
         return 0
       }

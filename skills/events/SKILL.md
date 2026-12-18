@@ -1,44 +1,36 @@
 ---
 name: events
-description: Profile-scoped event bus daemon, SSE subscription router, and inter-agent event CLI backed by @sullux/event-engine-daemon and @sullux/event-engine-api-plugin. Use when emitting events, querying event history, subscribing agents to live streams, or bridging remote event engines.
+description: Profile-scoped event bus daemon, SSE subscription router, inter-agent coms messaging, and schedules/email/coms plugin host.
 ---
 
 # Events Skill
 
-Provides a profile-scoped (or remote) event bus over Unix Domain Sockets (UDS) and HTTP/SSE using `@sullux/event-engine-daemon` and `@sullux/event-engine-api-plugin`.
+Profile-scoped `@sullux/event-engine-daemon` + `@sullux/event-engine-api-plugin` (UDS + optional TCP/Bearer SSE) hosting:
 
-## Quick Start
+- `@sullux/event-engine-schedules-plugin` (persistent cron, interval, and one-shot `schedule.*` triggers)
+- `@sullux/event-engine-communications-plugin` (`coms.channel`, `coms.conversation`, `coms.interaction`, `coms.draft`, FTS5)
+- Optional `@sullux/event-engine-email-plugin` and custom plugins declared in `events/config.yaml`.
 
-```bash
-EVENTS="node ~/.agents/skills/events/scripts/events.js"
-
-# Manage the profile-scoped daemon (auto-starts on local emit/query/subscribe)
-$EVENTS daemon start
-$EVENTS daemon status
-
-# Emit a structured event (e.g., peer-agent message)
-$EVENTS emit message.sent@1.0.0 --data from=Beta --data to=Alpha --data kind=handoff --data body="PR ready"
-
-# Query historical events without triggering agent turns
-$EVENTS query --type "message.*" --where to=Alpha --limit 20
-
-# Stream live events to an agent via structured YAML envelopes (from=now by default)
-$EVENTS subscribe --id alpha-inbox --type message.sent@1.0.0 --where to=Alpha --follow Alpha
-
-# Or persist durable hooks in subscriptions.yaml and run the router
-$EVENTS hooks add --id alpha-inbox --type message.sent@1.0.0 --where to=Alpha --follow Alpha --context "Inbox"
-$EVENTS router start
-```
-
-## Remote Engines & Cross-Engine Forwarding
-
-Point any command at a remote `@sullux/event-engine-api-plugin` endpoint (or override via `PAGE_EVENTS_URL` / `PAGE_EVENTS_TOKEN`):
+## Commands
 
 ```bash
-# Expose local daemon on TCP with Bearer auth
-$EVENTS daemon start --host 0.0.0.0 --port 4100 --token "$MY_TOKEN"
+# Profile daemon lifecycle (auto-started on local UDS emit/query/subscribe)
+events daemon start [--host 127.0.0.1 --port 7420 --token <secret>]
+events daemon status [--json]
+events daemon stop
 
-# Query or forward events to another engine
-$EVENTS query --endpoint http://10.0.0.5:4100 --token "$MY_TOKEN" --type "email.*"
-$EVENTS hooks add --id sync-hq --type "email.allowed" --forward https://hq.example.com --forward-token "$HQ_TOKEN"
+# Publish & query events
+events emit <type[@version]> --payload '{"key":"val"}'
+events emit <type> --data key=val --dedup <id>
+events query [--type "email.*"] [--where account=work] [--limit 50]
+
+# Inter-agent messaging over coms.interaction.emitted (type: "agent")
+events msg --to researcher --from assistant "Please review PR #42"
+events hooks add --for-agent researcher --context "Agent Inbox"
+
+# Live SSE subscriptions & persistent hooks router (defaults to from=now)
+events subscribe --type "email.allowed" --follow Aria --context "Email: {{account}}"
+events hooks add --id inbox --type email.allowed --follow Aria --context "Email: {{account}}"
+events hooks add --id email-mem --type email.allowed --exec "memory record ..."
+events router start
 ```

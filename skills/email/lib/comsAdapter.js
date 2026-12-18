@@ -136,7 +136,7 @@ const importFromComsDb = async ({
   }
 
   if (maxSeq > sinceSeq) {
-    store.setDispatchCursor(cursorKey, maxSeq)
+    await store.setDispatchCursor(cursorKey, maxSeq)
   }
 
   return { imported, sinceSeq, maxSeq }

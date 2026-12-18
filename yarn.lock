@@ -2,34 +2,70 @@
 # yarn lockfile v1
 
 
-"@sullux/email-client@^1.1.0":
-  version "1.1.0"
-  resolved "https://registry.yarnpkg.com/@sullux/email-client/-/email-client-1.1.0.tgz#2febf1264020834342c0e3f1fc855b4d39aaac0f"
-  integrity sha512-v8BxtC/l7xO2nPR3zOZGzwubopq9R/TAyhZVkuZZTnIx/N9dT1ixvtWv/K7i210XPFbKCsRIlinBchIIWkadDA==
+"@sullux/email-client@^1.1.1":
+  version "1.1.1"
+  resolved "https://registry.yarnpkg.com/@sullux/email-client/-/email-client-1.1.1.tgz#b7541c3240a28cc623f9dbee5a315e0c20f98ceb"
+  integrity sha512-b9Wo8Oi/+BUrlHnQnRIOqvZpQrVGInK7rNkokjeYRnNmuht5AZpAC9Zos0DG3wzTiwCnkiu4k0B9OxRmxsnDqg==
   dependencies:
     "@sullux/markdown-html" "^2.0.6"
 
-"@sullux/event-engine-api-plugin@^1.0.0":
-  version "1.0.0"
-  resolved "https://registry.yarnpkg.com/@sullux/event-engine-api-plugin/-/event-engine-api-plugin-1.0.0.tgz#eb61d78bb61913e7b95e90ea3040f9ee49d178e8"
-  integrity sha512-qiYEE1a8XWg2KyiIQFVgrqmTY/NWSCLn5kPj+s20afgcQshu58MP1jedE5X40lWeEszwwZfeqHfM4V1Ckuromg==
+"@sullux/event-engine-api-plugin@^1.0.1":
+  version "1.0.1"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-api-plugin/-/event-engine-api-plugin-1.0.1.tgz#414a9dc720b9d8e6c53e618c854054e048eca76a"
+  integrity sha512-oRupWzVYcxzEJhUfTyI8P+v7iRdctXw6LN1wZxBMy/gG6c1fYfmpSzIQPS59a3/2qYAy7UOLwMqvMycjjgBUjg==
 
-"@sullux/event-engine-daemon@^1.0.3":
-  version "1.0.3"
-  resolved "https://registry.yarnpkg.com/@sullux/event-engine-daemon/-/event-engine-daemon-1.0.3.tgz#a5ef2989de932bd7a28a887d622b9836531577ec"
-  integrity sha512-EbI7SAUCB6wmQ7PMygy4sFxp8tgfsz4jEZ135SRWjZraTZKMcSnAHQ3zwV4HAMcollY5NkqjU5dT6fBMHQ45BA==
+"@sullux/event-engine-communications-plugin@^1.1.0":
+  version "1.1.0"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-communications-plugin/-/event-engine-communications-plugin-1.1.0.tgz#d780a6e45d4ee4c0500d8181056dd6fbd82b7fce"
+  integrity sha512-Kjp9tNRmxahNQ+hX/YBenqMxl3ZJ0PeqOVAagYqYj0nOsATbQ+0XuGnEAlKmM3cFpES4/TCpOTvACzHgAg0TMw==
   dependencies:
-    "@sullux/event-engine" "^1.0.0"
+    "@sullux/event-engine" "^1.0.3"
+    "@sullux/event-ontology" "^1.0.1"
+    ajv "^8.20.0"
+
+"@sullux/event-engine-daemon@^1.0.2", "@sullux/event-engine-daemon@^1.0.4":
+  version "1.0.4"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-daemon/-/event-engine-daemon-1.0.4.tgz#882b290acf55cf71443bb802230a631323624f32"
+  integrity sha512-Xn6OGqyashSLzDMCdp1J7XJDtbss+1/W64agfluSuEPTGabm87od7icaFaLqJscbybOScwwy5NhGmjCR2DiE3A==
+  dependencies:
+    "@sullux/event-engine" "^1.0.4"
     "@sullux/event-ontology" "^1.0.0"
     ajv "^8.20.0"
     js-yaml "^4.1.0"
 
-"@sullux/event-engine@^1.0.0", "@sullux/event-engine@^1.0.3":
+"@sullux/event-engine-email-plugin@^1.1.0":
+  version "1.1.0"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-email-plugin/-/event-engine-email-plugin-1.1.0.tgz#532e1f32350336ae4a5115029c239a21edacb449"
+  integrity sha512-IzNpdA5Mjygf3kHq9xoQerm7AM3rQv4CecnxyqIFZ0R8sbjHT0CTIp9q2NC7FOmeROEACMzrP8k/RM/RDefNyQ==
+  dependencies:
+    "@sullux/email-client" "^1.1.1"
+    "@sullux/event-engine" "^1.0.3"
+    "@sullux/event-engine-communications-plugin" "^1.1.0"
+    "@sullux/event-engine-daemon" "^1.0.2"
+    "@sullux/event-ontology" "^1.0.1"
+    "@sullux/markdown-html" "^2.0.6"
+    ajv "^8.20.0"
+
+"@sullux/event-engine-schedules-plugin@^1.0.2":
+  version "1.0.2"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-schedules-plugin/-/event-engine-schedules-plugin-1.0.2.tgz#2d07ce1801389dcd3b372c5e801c77607e312c11"
+  integrity sha512-tMTgT3SgydqvV8o1ObobCBPHUst75Q9BaaRlRwVGJfEVkhMYCadtd19mPS9qOevYXhzWBZYnkCdiIm8099RXAA==
+  dependencies:
+    "@sullux/event-engine" "^1.0.4"
+    "@sullux/event-ontology" "^1.0.0"
+    ajv "^8.20.0"
+
+"@sullux/event-engine@^1.0.3":
   version "1.0.3"
   resolved "https://registry.yarnpkg.com/@sullux/event-engine/-/event-engine-1.0.3.tgz#d8dc42760b5d3c577b5ece7d21ec1b8ae110bc3e"
   integrity sha512-n7hrxb3HS22nt6IDt1C8muwCmTaPPYwF26jAMX5EJ3L7h7J2D104pVuXIM97mWxv8xXj4a5gmsccMzTy3J0jWQ==
 
-"@sullux/event-ontology@^1.0.0":
+"@sullux/event-engine@^1.0.4":
+  version "1.0.4"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine/-/event-engine-1.0.4.tgz#a0e2e2c2dfcfe44b2749cedec16c8d408a675973"
+  integrity sha512-I6ZdM4Usk1urTokmwF8rnKR/C1pbkTALVXO73pklrIFxLSBoDPmGVKQWwxrAEJZOcan1OkuqWCvjtKYzmHtFGg==
+
+"@sullux/event-ontology@^1.0.0", "@sullux/event-ontology@^1.0.1":
   version "1.0.1"
   resolved "https://registry.yarnpkg.com/@sullux/event-ontology/-/event-ontology-1.0.1.tgz#76fc6dcff8db171c3b06062ef7e65742ab2d1887"
   integrity sha512-qpBqDJVI5BCUKh8c78J7q9eSUh6yuXIuXsVA4lQztiUhPJFw2JN1KS7saoecS0LCsWU77vhqz0UaeGQOLeWpyQ==

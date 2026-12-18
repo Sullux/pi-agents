@@ -1,51 +1,35 @@
 ---
 name: timer
-description: Event-sourced SQLite timers, delayed wakeups, and cron alarms for Pi agents. Use whenever the user asks to be reminded later, schedule a follow-up check, pause/cancel a scheduled task, or defer work cleanly without sleeping inside a shell.
+description: Event-sourced timers, reminders, and recurring cron alarms backed by @sullux/event-engine-schedules-plugin and the profile events bus.
 ---
 
-# Timer: Event-Sourced Timers & Alarms
+# Timer Skill
 
-Schedule one-shot delays, exact timestamps, fixed intervals, or 5-field cron alarms backed by `@sullux/event-engine` SQLite (`$PAGE_AGENT_HOME/timers/timers.db` by default, or `~/.config/page/timers.db`).
+Persistent, event-sourced timers and cron schedules powered by `@sullux/event-engine-schedules-plugin` (`schedule.registered`, `schedule.triggered`, `schedule.completed`, `schedule.missed`, `schedule.paused`, `schedule.resumed`, `schedule.cancelled`).
 
-When at least one active timer exists, an on-demand watcher sleeps precisely until the next deadline (re-arming immediately if an earlier timer is added) and exits cleanly as soon as the queue is empty—leaving zero idle daemon running.
+By default, `timer` emits schedule events directly to the active profile's `events` daemon (`events` runs `@sullux/event-engine-schedules-plugin` and dispatches `timer.follow.requested` / `timer.exec.requested` / custom `--event` triggers with zero separate polling daemon). Use `--db <path>` or `--standalone` for isolated local SQLite mode.
 
-## Invocation
-
-Resolve the absolute path to this skill directory (`TIMER_SKILL_DIR`) and run:
+## Commands
 
 ```bash
-TIMER="node <TIMER_SKILL_DIR>/scripts/timer.js"
-```
+# Schedule a one-shot follow-up to an agent via the events bus
+timer set --in 30m --follow Alpha --context "Email: work" --msg "Check if reply arrived"
 
-## Common Commands
+# Schedule a recurring cron check emitting an arbitrary event onto the bus
+timer set --cron "0 9 * * 1-5" --event coms.sync.requested --payload '{"account":"work"}' --label "Weekday sync"
 
-### Schedule a deferred wakeup for yourself (`page follow`)
+# Schedule an interval command with missed-execution skip policy
+timer set --every 15m --cmd "echo heartbeat" --if-missed skip
 
-```bash
-$TIMER set --in 15m --follow "$PAGE_AGENT" --label "CI check" --msg "Check if PR #42 CI checks passed"
-$TIMER set --at "2026-12-01T09:00:00Z" --follow "$PAGE_AGENT" --context "Email: work" --msg "Review morning inbox"
-```
-
-### Schedule an arbitrary command or recurring cron
-
-```bash
-$TIMER set --in 30s --cmd "echo due"
-$TIMER set --every 1h --if-missed skip --cmd "my-sync-script"
-$TIMER set --cron "0 9 * * 1-5" --follow "$PAGE_AGENT" --msg "Weekday standup prep"
-```
-
-### Inspect, pause, resume, or cancel
-
-```bash
-$TIMER list
-$TIMER list --all --json
-$TIMER pause <id>
-$TIMER resume <id> --in 5m
-$TIMER cancel <id> --reason "no longer needed"
-$TIMER log --limit 20
+# Inspect & manage schedules
+timer list [--all] [--json]
+timer pause <id>
+timer resume <id> [--in 10m]
+timer cancel <id> [--reason "no longer needed"]
+timer log [--limit 25] [--json]
 ```
 
 ## Notes
 
-- **Idempotency**: Every timer occurrence is deduplicated (`fire:<id>#<occurrenceAt>`), so restarts or missed-wakeup recovery never double-fire the same occurrence.
-- **No `sleep` hacks**: Prefer `$TIMER set` over background `sleep && ...` commands so reminders survive shell exits and stay inspectable and cancellable.
+- Ensure `events router start` is running for `--follow` and `--cmd` timer triggers on the profile `events` daemon.
+- `--standalone` / `--db <path>` runs `schedules-plugin` locally with `timer watch` / `timer tick`.

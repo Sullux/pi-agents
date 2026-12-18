@@ -101,7 +101,7 @@ page start Alpha --context "GitHub: Sullux/pitcairn-portal" --cwd ~/agents/Alpha
 # Terminal 2: run the decoupled GitHub collaboration loop from skills/coordinate
 node ~/.agents/skills/coordinate/scripts/gh-loop.js Alpha Sullux/pitcairn-portal --cwd ~/agents/Alpha/pp
 
-# Schedule an event-sourced reminder or recurring check via skills/timer
+# Schedule an event-sourced reminder, cron, or bus event via skills/timer (backed by schedules-plugin on the events daemon)
 node ~/.agents/skills/timer/scripts/timer.js set --in 15m --follow Alpha --msg "Check CI status"
 
 # Store and search long-term facts via skills/memory (snippet-first, temporal --walk/--around;
@@ -109,12 +109,14 @@ node ~/.agents/skills/timer/scripts/timer.js set --in 15m --follow Alpha --msg "
 node ~/.agents/skills/memory/scripts/memory.js record "Deploy via ./deploy.sh" --key deploy.cmd --tags deploy
 node ~/.agents/skills/memory/scripts/memory.js search "deploy" --key anchor-id --walk -1d
 
-# Watch IMAP email (or coms.db), isolate untrusted triage, search FTS5 archive, and create native Drafts
+# Watch IMAP email (or coms.db), isolate untrusted triage, search FTS5 archive, create native Drafts, and mirror to events
 node ~/.agents/skills/email/scripts/email.js watch --agent Alpha
+node ~/.agents/skills/email/scripts/email.js sync --events
 
-# Emit, query, and subscribe agents to profile-scoped UDS/SSE events
+# Emit, query, message agents (coms), and subscribe to profile-scoped UDS/SSE events
 node ~/.agents/skills/events/scripts/events.js daemon start
-node ~/.agents/skills/events/scripts/events.js hooks add --id alpha-msg --type message.sent@1.0.0 --where to=Alpha --follow Alpha
+node ~/.agents/skills/events/scripts/events.js hooks add --for-agent Alpha --context "Agent Inbox"
+node ~/.agents/skills/events/scripts/events.js msg --to Alpha --from Beta "Please review PR #42"
 node ~/.agents/skills/events/scripts/events.js router start
 ```
 

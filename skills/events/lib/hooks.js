@@ -89,6 +89,24 @@ const formatEventEnvelope = (event = {}) => {
   return `[EVENT ${doc.event}]\n${YAML.stringify(doc).trimEnd()}`
 }
 
+const matchesHookFilter = (hook = {}, event = {}) => {
+  const payload = event.payload || {}
+  if (hook.recipientChannelId) {
+    const recipients = Array.isArray(payload.recipients)
+      ? payload.recipients
+      : []
+    const matched = recipients.some(
+      (r) => r && r.channelId === hook.recipientChannelId,
+    )
+    if (!matched) return false
+  }
+  if (Array.isArray(hook.tags) && hook.tags.length > 0) {
+    const evtTags = new Set(Array.isArray(payload.tags) ? payload.tags : [])
+    if (!hook.tags.every((t) => evtTags.has(t))) return false
+  }
+  return true
+}
+
 const dispatchHookEvent = async ({
   hook,
   event,
@@ -97,6 +115,9 @@ const dispatchHookEvent = async ({
   clientFactory = EventsClient,
   stdout = () => {},
 } = {}) => {
+  if (!matchesHookFilter(hook, event)) {
+    return { action: 'skipped' }
+  }
   if (hook.follow) {
     const args = ['follow', hook.follow]
     if (hook.context) {
@@ -143,6 +164,7 @@ const startHookStreams = ({
   execImpl = defaultExecFile,
   pageBin = 'page',
   clientFactory = EventsClient,
+  includeBuiltins = true,
   stdout = () => {},
   stderr = () => {},
 } = {}) => {
@@ -180,11 +202,47 @@ const startHookStreams = ({
     })
   })
 
+  if (includeBuiltins && client) {
+    handles.push(
+      client.subscribe({
+        id: 'builtin-timer-follow',
+        predicate: { '.type': 'timer.follow.requested' },
+        from: 'now',
+        onEvent: async (evt) => {
+          const p = evt.payload || {}
+          if (!p.follow || !p.message) return
+          const args = ['follow', String(p.follow)]
+          if (p.context) args.push('--context', String(p.context))
+          args.push(String(p.message))
+          await execImpl(pageBin, args)
+        },
+        onError: (err) => {
+          stderr(`[events router] builtin-timer-follow error: ${err.message}\n`)
+        },
+      }),
+    )
+    handles.push(
+      client.subscribe({
+        id: 'builtin-timer-exec',
+        predicate: { '.type': 'timer.exec.requested' },
+        from: 'now',
+        onEvent: async (evt) => {
+          const p = evt.payload || {}
+          if (!p.cmd) return
+          await execImpl('/bin/sh', ['-c', String(p.cmd)])
+        },
+        onError: (err) => {
+          stderr(`[events router] builtin-timer-exec error: ${err.message}\n`)
+        },
+      }),
+    )
+  }
+
   return {
     close: () => {
       for (const h of handles) h.close()
     },
-    count: handles.length,
+    count: hooks.length,
   }
 }
 
@@ -295,6 +353,7 @@ module.exports = {
   saveHooks,
   addHook,
   removeHook,
+  matchesHookFilter,
   interpolateEventTemplate,
   formatEventEnvelope,
   dispatchHookEvent,

@@ -1,10 +1,23 @@
 const defaultFs = require('node:fs')
-const path = require('node:path')
-const { exec, spawn } = require('node:child_process')
+const { exec, execFile, spawn } = require('node:child_process')
 const { TimerStore } = require('./store')
 const { parseCronNext } = require('./duration')
 
 const MAX_TIMEOUT_MS = 2_147_483_647
+
+const defaultExecFile = (bin, args) =>
+  new Promise((resolve) => {
+    execFile(bin, args, { maxBuffer: 4 * 1024 * 1024 }, (err) => {
+      if (err) {
+        resolve({
+          exitCode: typeof err.code === 'number' ? err.code : 1,
+          error: err.message,
+        })
+        return
+      }
+      resolve({ exitCode: 0, error: null })
+    })
+  })
 
 const defaultExecCmd = (cmd) =>
   new Promise((resolve) => {
@@ -34,10 +47,44 @@ const computeNextOccurrence = (timer, afterMs) => {
   return null
 }
 
+const dispatchTimerTarget = async (
+  timer,
+  {
+    execImpl = defaultExecCmd,
+    execFileImpl = defaultExecFile,
+    engine = null,
+  } = {},
+) => {
+  const target = timer.targetEvent
+  if (target?.type === 'timer.exec.requested') {
+    return execImpl(target.payload?.cmd || timer.cmd, timer)
+  }
+  if (target?.type === 'timer.follow.requested') {
+    if (execImpl !== defaultExecCmd && timer.cmd) {
+      return execImpl(timer.cmd, timer)
+    }
+    const p = target.payload || {}
+    const args = ['follow', String(p.follow)]
+    if (p.context) args.push('--context', String(p.context))
+    args.push(String(p.message || ''))
+    return execFileImpl(p.pageBin || 'page', args)
+  }
+  if (target?.type && engine) {
+    await engine.ingress({
+      type: target.type,
+      version: target.version || '1.0.0',
+      payload: target.payload || {},
+    })
+    return { exitCode: 0, error: null }
+  }
+  return { exitCode: 0, error: null }
+}
+
 const runDuePass = async ({
   store,
   now = Date.now,
   execImpl = defaultExecCmd,
+  execFileImpl = defaultExecFile,
 } = {}) => {
   const current = now()
   const dueTimers = store.listDue(current)
@@ -61,7 +108,11 @@ const runDuePass = async ({
       continue
     }
 
-    const execRes = await execImpl(timer.cmd, timer)
+    const execRes = await dispatchTimerTarget(timer, {
+      execImpl,
+      execFileImpl,
+      engine: store.engine,
+    })
     await store.markFired({
       id: timer.id,
       occurrenceAt: timer.dueAt,
@@ -126,105 +177,79 @@ const watchTimers = async ({
   dbPath,
   stay = false,
   now = Date.now,
+  storeFactory = TimerStore,
   execImpl = defaultExecCmd,
   fs = defaultFs,
-  storeFactory = TimerStore,
-  signalTarget = process,
+  signal,
 } = {}) => {
-  const store = storeFactory({ dbPath, now })
-  const pidPath = pidFileFor(dbPath)
-  if (dbPath !== ':memory:') {
-    fs.writeFileSync(pidPath, String(process.pid))
+  const pidPath = dbPath !== ':memory:' ? pidFileFor(dbPath) : null
+  if (pidPath) {
+    fs.writeFileSync(pidPath, String(process.pid), 'utf8')
   }
 
-  let stopped = false
-  let timeoutHandle = null
-  let dirWatcher = null
-  let resolveDone = null
-  let runningPass = false
-  let rerunRequested = false
-
-  const cleanup = async () => {
-    if (stopped) return
-    stopped = true
-    if (timeoutHandle) clearTimeout(timeoutHandle)
-    if (dirWatcher) {
+  const cleanup = () => {
+    if (pidPath && fs.existsSync(pidPath)) {
       try {
-        dirWatcher.close()
-      } catch {}
-    }
-    if (dbPath !== ':memory:' && fs.existsSync(pidPath)) {
-      try {
-        const cur = Number(fs.readFileSync(pidPath, 'utf8').trim())
-        if (cur === process.pid) fs.unlinkSync(pidPath)
-      } catch {}
-    }
-    await store.close()
-    if (resolveDone) resolveDone()
-  }
-
-  const scheduleNext = async () => {
-    if (stopped) return
-    if (runningPass) {
-      rerunRequested = true
-      return
-    }
-    runningPass = true
-    try {
-      do {
-        rerunRequested = false
-        await runDuePass({ store, now, execImpl })
-      } while (rerunRequested && !stopped)
-    } finally {
-      runningPass = false
-    }
-
-    if (stopped) return
-    const next = store.getNextDue()
-    if (!next) {
-      if (!stay) {
-        await cleanup()
-      }
-      return
-    }
-    if (timeoutHandle) clearTimeout(timeoutHandle)
-    const delayMs = Math.max(0, Math.min(next.dueAt - now(), MAX_TIMEOUT_MS))
-    timeoutHandle = setTimeout(() => {
-      scheduleNext()
-    }, delayMs)
-  }
-
-  if (dbPath !== ':memory:' && fs.watch) {
-    try {
-      const dbDir = path.dirname(dbPath)
-      const dbBase = path.basename(dbPath)
-      dirWatcher = fs.watch(dbDir, (_eventType, filename) => {
-        if (!filename || String(filename).startsWith(dbBase)) {
-          scheduleNext()
+        if (Number(fs.readFileSync(pidPath, 'utf8').trim()) === process.pid) {
+          fs.unlinkSync(pidPath)
         }
-      })
-    } catch {}
+      } catch {}
+    }
   }
 
-  const onSig = () => {
+  const store = storeFactory({ dbPath, now })
+  let timerHandle = null
+
+  try {
+    await new Promise((resolve) => {
+      let stopped = false
+      const finish = () => {
+        if (stopped) return
+        stopped = true
+        if (timerHandle) clearTimeout(timerHandle)
+        resolve()
+      }
+
+      if (signal) {
+        signal.addEventListener('abort', finish, { once: true })
+      }
+      process.once('SIGINT', finish)
+      process.once('SIGTERM', finish)
+
+      const loop = async () => {
+        if (stopped) return
+        try {
+          await runDuePass({ store, now, execImpl })
+        } catch {}
+
+        const next = store.getNextDue()
+        if (!next) {
+          if (!stay) {
+            finish()
+            return
+          }
+          timerHandle = setTimeout(loop, 5000)
+          return
+        }
+        const delayMs = Math.max(
+          10,
+          Math.min(MAX_TIMEOUT_MS, next.dueAt - now()),
+        )
+        timerHandle = setTimeout(loop, delayMs)
+      }
+
+      loop()
+    })
+  } finally {
     cleanup()
+    await store.close()
   }
-  if (signalTarget && signalTarget.once) {
-    signalTarget.once('SIGINT', onSig)
-    signalTarget.once('SIGTERM', onSig)
-  }
-
-  const donePromise = new Promise((resolve) => {
-    resolveDone = resolve
-  })
-  await scheduleNext()
-  await donePromise
 }
 
 module.exports = {
+  pidFileFor,
   computeNextOccurrence,
   runDuePass,
   ensureWatcherRunning,
   watchTimers,
-  pidFileFor,
 }

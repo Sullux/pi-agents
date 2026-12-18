@@ -222,6 +222,7 @@ const MemoryBridge = ({
   maxInjectTokens = 400,
   minImplicitScore = 0.25,
   maxInjectHits = 4,
+  emitTelemetry = null,
 } = {}) => {
   let sessionId = ''
   let contextName = ''
@@ -237,6 +238,16 @@ const MemoryBridge = ({
     const clean = String(filePath || '').trim()
     if (!clean) return
     recentFiles = [...recentFiles.filter((f) => f !== clean), clean].slice(-6)
+  }
+
+  const publish = (type, payload) => {
+    const sink =
+      typeof emitTelemetry === 'function'
+        ? emitTelemetry
+        : store?.publishTelemetry
+    if (typeof sink === 'function') {
+      Promise.resolve(sink({ type, version: '1.0.0', payload })).catch(() => {})
+    }
   }
 
   const onSessionStart = ({
@@ -482,6 +493,14 @@ const MemoryBridge = ({
       compactionEpoch,
     })
 
+    publish('memory.episode.captured', {
+      sessionId: activeSid,
+      context: contextName,
+      episodeId: episode.id,
+      recalledCount,
+      attendedCount: attended.length,
+    })
+
     return {
       recorded: true,
       episodeId: episode.id,
@@ -551,6 +570,16 @@ const MemoryBridge = ({
     for (const hit of selected) {
       injectedIds.add(hit.id)
     }
+
+    publish('memory.distilled', {
+      sessionId,
+      context: contextName,
+      distilledCount: distilledIds.length,
+      distilledIds,
+      chapterId,
+      compactionEpoch,
+      reseedCount: selected.length,
+    })
 
     return {
       distilledCount: distilledIds.length,

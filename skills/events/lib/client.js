@@ -124,9 +124,15 @@ const EventsClient = ({ endpoint, token = '' } = {}) => {
     const qs = new URLSearchParams()
     if (cursor) qs.set('cursor', cursor)
     if (limit) qs.set('limit', String(limit))
-    if (type) qs.set('type', type)
-    if (predicate && Object.keys(predicate).length > 0) {
-      qs.set('predicate', JSON.stringify(predicate))
+    let effPred = predicate
+    if (type && (type.includes('*') || type.includes('?'))) {
+      const typePred = { '.type': { match: type } }
+      effPred = effPred ? { every: [typePred, effPred] } : typePred
+    } else if (type) {
+      qs.set('type', type)
+    }
+    if (effPred && Object.keys(effPred).length > 0) {
+      qs.set('predicate', JSON.stringify(effPred))
     }
     const res = await requestJson({
       method: 'GET',

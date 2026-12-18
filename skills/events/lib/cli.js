@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { EventsClient } = require('./client')
+const { deriveAgentChannelId, sendAgentMessage } = require('./coms')
 const { loadEventsConfig } = require('./config')
 const {
   daemonStatus,
@@ -52,9 +53,23 @@ const VALUE_REQUIRED_FLAGS = new Set([
   'forward-token',
   'exec',
   'page-bin',
+  'to',
+  'thread',
+  'title',
+  'reply-to',
+  'for-agent',
 ])
 
 const MULTI_VALUE_FLAGS = new Set(['where', 'data'])
+const VALUELESS_FLAGS = new Set([
+  'help',
+  'json',
+  'stdin',
+  'foreground',
+  'once',
+  'no-autostart',
+  'all',
+])
 
 const parseEventsArgs = (argv = []) => {
   const positionals = []
@@ -81,6 +96,7 @@ const parseEventsArgs = (argv = []) => {
         const key = token.slice(2)
         const next = argv[i + 1]
         if (
+          !VALUELESS_FLAGS.has(key) &&
           next !== undefined &&
           (VALUE_REQUIRED_FLAGS.has(key) || !next.startsWith('-'))
         ) {
@@ -106,12 +122,15 @@ Commands:
     [--host <ip>] [--port <n>] [--token <secret>] [--foreground]
   emit <type[@version]>           Publish an event onto the bus (auto-starts local UDS daemon)
     [--payload <json> | --data k=v | --stdin] [--dedup <id>] [--partition <key>]
+  msg <to> "<text>"               Send structured coms inter-agent message (coms.interaction.emitted)
+    [--from <agent>] [--to <agent>] [--thread <convId>] [--title <t>] [--reply-to <id>]
   query                           Read historical events (no side effects)
     [--type <t[@v]>] [--where k=v] [--predicate <json>] [--cursor <id>] [--limit 100]
   subscribe                       Stream live/replayed events via SSE
     [--id <name>] [--type <t[@v]>] [--where k=v] [--predicate <json>] [--from now|0|<cursor>]
     [--follow <agent> [--context <ctx>]] [--forward <url>] [--exec <cmd>] [--once]
   hooks <add|list|remove>         Persist durable event -> agent/forward/exec subscriptions
+    [--for-agent <agent>]
   router <start|stop|status>      Run persistent hooks over SSE (--foreground optional)
 
 Global Options:
@@ -260,6 +279,30 @@ const EventsCli = ({
       return 0
     }
 
+    if (cmd === 'msg') {
+      if (!flags['no-autostart']) {
+        await ensureDaemonReady({ config, scriptPath, clientFactory })
+      }
+      const to = flags.to ? String(flags.to) : positionals[1]
+      const bodyParts = flags.to ? positionals.slice(1) : positionals.slice(2)
+      const body = flags.body ? String(flags.body) : bodyParts.join(' ')
+      const res = await sendAgentMessage({
+        client,
+        from: flags.from || env.PAGE_AGENT_NAME || 'agent',
+        to,
+        body,
+        conversationId: flags.thread || '',
+        title: flags.title || '',
+        replyToInteractionId: flags['reply-to'] || '',
+      })
+      stdout(
+        flags.json
+          ? `${JSON.stringify(res)}\n`
+          : `Sent message id=${res.id} to=${res.to.address} thread=${res.conversationId}\n`,
+      )
+      return 0
+    }
+
     if (cmd === 'query') {
       if (!flags['no-autostart']) {
         await ensureDaemonReady({ config, scriptPath, clientFactory })
@@ -365,25 +408,36 @@ const EventsCli = ({
         return 0
       }
       if (sub === 'add') {
+        const forAgent = flags['for-agent'] ? String(flags['for-agent']) : null
         const hook = addHook({
           hooksPath: config.hooksPath,
-          hook: {
-            id: flags.id || positionals[2],
-            ...(flags.type ? { type: String(flags.type) } : {}),
-            ...(flags.where ? { where: flags.where } : {}),
-            ...(flags.predicate
-              ? { predicate: JSON.parse(String(flags.predicate)) }
-              : {}),
-            from: flags.from || 'now',
-            ...(flags.follow ? { follow: String(flags.follow) } : {}),
-            ...(flags.context ? { context: String(flags.context) } : {}),
-            ...(flags.prompt ? { prompt: String(flags.prompt) } : {}),
-            ...(flags.forward ? { forward: String(flags.forward) } : {}),
-            ...(flags['forward-token']
-              ? { forwardToken: String(flags['forward-token']) }
-              : {}),
-            ...(flags.exec ? { exec: String(flags.exec) } : {}),
-          },
+          hook: forAgent
+            ? {
+                id: flags.id || positionals[2] || `agent-${forAgent}`,
+                type: 'coms.interaction.emitted',
+                recipientChannelId: deriveAgentChannelId(forAgent),
+                from: flags.from || 'now',
+                follow: flags.follow ? String(flags.follow) : forAgent,
+                ...(flags.context ? { context: String(flags.context) } : {}),
+                ...(flags.prompt ? { prompt: String(flags.prompt) } : {}),
+              }
+            : {
+                id: flags.id || positionals[2],
+                ...(flags.type ? { type: String(flags.type) } : {}),
+                ...(flags.where ? { where: flags.where } : {}),
+                ...(flags.predicate
+                  ? { predicate: JSON.parse(String(flags.predicate)) }
+                  : {}),
+                from: flags.from || 'now',
+                ...(flags.follow ? { follow: String(flags.follow) } : {}),
+                ...(flags.context ? { context: String(flags.context) } : {}),
+                ...(flags.prompt ? { prompt: String(flags.prompt) } : {}),
+                ...(flags.forward ? { forward: String(flags.forward) } : {}),
+                ...(flags['forward-token']
+                  ? { forwardToken: String(flags['forward-token']) }
+                  : {}),
+                ...(flags.exec ? { exec: String(flags.exec) } : {}),
+              },
         })
         stdout(
           flags.json

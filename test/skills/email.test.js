@@ -501,4 +501,104 @@ describe('skills/email (event-sourced archive, triage router, backfill, drafts, 
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('supports email flag, folder create, and --events mirroring to profile events daemon', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-email-ev-'))
+    const evDir = path.join(tmp, 'events')
+    const dbPath = path.join(tmp, 'email.db')
+    const { loadEventsConfig } = require('../../skills/events/lib/config')
+    const { EventsClient } = require('../../skills/events/lib/client')
+    const {
+      runDaemonForeground,
+    } = require('../../skills/events/lib/daemonManager')
+    const evCfg = loadEventsConfig({ dirFlag: evDir, env: {} })
+    const { stop } = await runDaemonForeground({ config: evCfg })
+
+    const out = []
+    const createdFolders = []
+    const flagCalls = []
+    const fakeImap = () => ({
+      sync: async () => [
+        {
+          uid: 7,
+          uidValidity: 99,
+          flags: [],
+          headers: {
+            'message-id': '<flag-7@example.com>',
+            from: 'alice@example.com',
+            subject: 'Flag & Folder test',
+          },
+          body: 'Test body',
+        },
+      ],
+      fetchUidFlags: async () => [{ uid: 7, flags: [] }],
+      createFolder: async (name) => {
+        createdFolders.push(name)
+        return { name }
+      },
+      setFlags: async (opts) => {
+        flagCalls.push(opts)
+        return { ok: true }
+      },
+    })
+
+    const cli = EmailCli({
+      env: {
+        ...process.env,
+        PAGE_EVENTS_HOME: evDir,
+        COMS_EMAIL_EMAIL_ADDRESS: 'me@example.com',
+        COMS_EMAIL_IMAP_HOST: 'imap.test',
+        COMS_EMAIL_IMAP_USERNAME: 'me@example.com',
+        COMS_EMAIL_IMAP_PASSWORD: 'secret',
+      },
+      stdout: (s) => out.push(s),
+      imapImpl: fakeImap,
+    })
+
+    try {
+      await cli.run(['sync', '--db', dbPath, '--events', '--no-autostart'])
+
+      out.length = 0
+      await cli.run(['search', 'Flag', '--db', dbPath, '--json'])
+      const hits = JSON.parse(out.join(''))
+      assert.equal(hits.length, 1)
+
+      await cli.run([
+        'folder',
+        'create',
+        'Projects/Alpha',
+        '--db',
+        dbPath,
+        '--events',
+        '--no-autostart',
+      ])
+      assert.deepEqual(createdFolders, ['Projects/Alpha'])
+
+      out.length = 0
+      await cli.run([
+        'flag',
+        hits[0].id,
+        '--add',
+        '\\Seen,\\Flagged',
+        '--db',
+        dbPath,
+        '--events',
+        '--no-autostart',
+        '--json',
+      ])
+      const updated = JSON.parse(out.join(''))
+      assert.deepEqual(updated.flags, ['\\Seen', '\\Flagged'])
+      assert.equal(flagCalls.length, 1)
+
+      const client = EventsClient({ endpoint: evCfg.endpoint })
+      const evRes = await client.query({ limit: 50 })
+      const types = new Set((evRes.events || []).map((e) => e.type))
+      assert.ok(types.has('email.received'))
+      assert.ok(types.has('email.folder.created'))
+      assert.ok(types.has('email.flags.changed'))
+    } finally {
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

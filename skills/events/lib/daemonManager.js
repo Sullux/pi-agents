@@ -3,6 +3,9 @@ const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { createDaemon } = require('@sullux/event-engine-daemon')
 const apiPlugin = require('@sullux/event-engine-api-plugin')
+const schedulesPlugin = require('@sullux/event-engine-schedules-plugin')
+const communicationsPlugin = require('@sullux/event-engine-communications-plugin')
+const { emailPluginFactory } = require('@sullux/event-engine-email-plugin')
 const { EventsClient, isLocalUdsEndpoint } = require('./client')
 
 const isPidAlive = (pid) => {
@@ -16,11 +19,38 @@ const isPidAlive = (pid) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+const resolveExtraPluginSpec = (spec, eventsHome) => {
+  if (!spec) return null
+  if (typeof spec === 'string') {
+    const resolved =
+      spec.startsWith('.') && eventsHome ? path.resolve(eventsHome, spec) : spec
+    const mod = require(resolved)
+    return { name: mod.name || spec, module: mod, config: {} }
+  }
+  if (typeof spec === 'object') {
+    const rawName = spec.path || spec.name
+    const resolved =
+      rawName && rawName.startsWith('.') && eventsHome
+        ? path.resolve(eventsHome, rawName)
+        : rawName
+    const mod = spec.module || (resolved ? require(resolved) : null)
+    const pluginConfig = spec.config || {}
+    const instance = typeof mod === 'function' ? mod(pluginConfig) : mod
+    return {
+      name: spec.name || instance?.name || rawName,
+      module: instance,
+      config: pluginConfig,
+    }
+  }
+  return null
+}
+
 const runDaemonForeground = async ({
   config,
   host = null,
   port = undefined,
   token = null,
+  extraPlugins = [],
   fs = defaultFs,
 } = {}) => {
   fs.mkdirSync(config.eventsHome, { recursive: true })
@@ -41,17 +71,54 @@ const runDaemonForeground = async ({
   if (effectiveToken) pluginConfig.authToken = effectiveToken
   if (config.authTokens) pluginConfig.authTokens = config.authTokens
 
+  const disabled = new Set(config.disableDefaultPlugins || [])
   const pluginInstance = apiPlugin(pluginConfig)
+  const plugins = [
+    {
+      name: '@sullux/event-engine-api-plugin',
+      module: pluginInstance,
+      config: pluginConfig,
+    },
+  ]
+
+  if (!disabled.has('schedules')) {
+    const schedCfg = config.schedulesConfig || {}
+    plugins.push({
+      name: '@sullux/event-engine-schedules-plugin',
+      module: schedulesPlugin(schedCfg),
+      config: schedCfg,
+    })
+  }
+
+  if (!disabled.has('communications')) {
+    plugins.push({
+      name: communicationsPlugin.name,
+      module: communicationsPlugin,
+      config: {},
+    })
+  }
+
+  if (!disabled.has('email') && config.emailConfig) {
+    plugins.push({
+      name: '@sullux/event-engine-email-plugin',
+      module: emailPluginFactory({ config: config.emailConfig }),
+      config: config.emailConfig,
+    })
+  }
+
+  for (const spec of config.plugins || []) {
+    const resolved = resolveExtraPluginSpec(spec, config.eventsHome)
+    if (resolved?.module) plugins.push(resolved)
+  }
+
+  for (const extra of extraPlugins || []) {
+    if (extra) plugins.push(extra)
+  }
+
   const daemon = createDaemon({
     nodeId: config.nodeId,
     storage: { db: config.dbPath },
-    plugins: [
-      {
-        name: '@sullux/event-engine-api-plugin',
-        module: pluginInstance,
-        config: pluginConfig,
-      },
-    ],
+    plugins,
   })
 
   await daemon.start()
