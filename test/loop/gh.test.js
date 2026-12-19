@@ -100,9 +100,10 @@ describe('GhLoop (extracted external loop)', () => {
 })
 
 describe('ensureTargetContext', () => {
-  it('switches session when cwd matches and refuses when cwd differs', async () => {
+  it('switches session regardless of cwd differences when target session differs', async () => {
     const calls = []
     let currentFile = '/tmp/a.jsonl'
+    let currentCwd = '/repo/pp'
     const client = {
       request: async (req) => {
         calls.push(req)
@@ -111,16 +112,17 @@ describe('ensureTargetContext', () => {
             ok: true,
             agent: 'Alpha',
             sessionFile: currentFile,
-            cwd: '/repo/pp',
+            cwd: currentCwd,
           }
         }
         if (req.op === 'switch_context') {
           currentFile = req.sessionFile
+          currentCwd = req.cwd || currentCwd
           return { ok: true, switching: true }
         }
       },
       waitForSession: async ({ targetSessionFile }) => {
-        assert.equal(targetSessionFile, '/tmp/b.jsonl')
+        assert.equal(targetSessionFile, currentFile)
       },
     }
 
@@ -137,18 +139,19 @@ describe('ensureTargetContext', () => {
       true,
     )
 
-    await assert.rejects(
-      () =>
-        ensureTargetContext({
-          client,
-          context: {
-            name: 'Email: x',
-            sessionFile: '/tmp/c.jsonl',
-            cwd: '/other',
-          },
-        }),
-      /Restart|page start/i,
+    await ensureTargetContext({
+      client,
+      context: {
+        name: 'Email: x',
+        sessionFile: '/tmp/c.jsonl',
+        cwd: '/other',
+      },
+    })
+    const crossCwdSwitch = calls.find(
+      (c) => c.op === 'switch_context' && c.sessionFile === '/tmp/c.jsonl',
     )
+    assert.ok(crossCwdSwitch)
+    assert.equal(crossCwdSwitch.cwd, '/other')
   })
 })
 

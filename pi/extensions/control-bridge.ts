@@ -1,20 +1,43 @@
+import fs from 'node:fs'
 import type {
   ExtensionAPI,
   ExtensionContext,
 } from '@earendil-works/pi-coding-agent'
 import { BridgeCore, BridgeServer } from '../../src/bridge'
 
+const SESSION_REPLACE_REASONS = new Set(['resume', 'new', 'fork', 'reload'])
+
 export default function (pi: ExtensionAPI) {
   let currentCtx: ExtensionContext | null = null
   let bridgeServer: ReturnType<typeof BridgeServer> | null = null
   let bridgeCore: ReturnType<typeof BridgeCore> | null = null
+  let pendingSwitchCwd: string | null = null
 
   pi.registerCommand('page-switch-context', {
     description: 'Switch active Pi session for a named page context',
     handler: async (args, ctx) => {
       const targetFile = args.trim()
-      if (!targetFile) return
-      await ctx.switchSession(targetFile)
+      const targetCwd = pendingSwitchCwd
+      pendingSwitchCwd = null
+      if (!targetFile) {
+        bridgeCore?.onContextSwitchFailed(
+          new Error('Target session file missing.'),
+        )
+        return
+      }
+      try {
+        if (targetCwd && fs.existsSync(targetCwd)) {
+          process.chdir(targetCwd)
+        }
+        const res = await ctx.switchSession(targetFile)
+        if ((res as any)?.cancelled) {
+          bridgeCore?.onContextSwitchFailed(
+            new Error('Context switch was cancelled.'),
+          )
+        }
+      } catch (err: any) {
+        bridgeCore?.onContextSwitchFailed(err)
+      }
     },
   })
 
@@ -31,9 +54,9 @@ export default function (pi: ExtensionAPI) {
     const socketPath = process.env.PAGE_CONTROL_SOCKET
     if (!socketPath) return
 
-    if (bridgeServer) {
-      await bridgeServer.stop()
-      bridgeServer = null
+    if (bridgeServer && bridgeCore) {
+      bridgeCore.onSessionStarted()
+      return
     }
 
     bridgeCore = BridgeCore({
@@ -43,7 +66,8 @@ export default function (pi: ExtensionAPI) {
         pi.events.emit('page:midrun-compact-cancel', {})
         currentCtx?.abort()
       },
-      switchSession: (sessionFile: string) => {
+      switchSession: (sessionFile: string, cwd?: string) => {
+        pendingSwitchCwd = cwd || null
         setImmediate(() => {
           pi.sendUserMessage(`/page-switch-context ${sessionFile}`, {
             expandPromptTemplates: true,
@@ -91,8 +115,12 @@ export default function (pi: ExtensionAPI) {
     bridgeCore?.onAgentSettled({ aborted: Boolean(event?.aborted) })
   })
 
-  pi.on('session_shutdown', async () => {
+  pi.on('session_shutdown', async (event) => {
     currentCtx = null
+    const reason = (event as any)?.reason
+    if (reason && SESSION_REPLACE_REASONS.has(reason)) {
+      return
+    }
     if (bridgeServer) {
       await bridgeServer.stop()
       bridgeServer = null

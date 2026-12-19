@@ -167,6 +167,116 @@ describe('BridgeCore (Option 2 FIFO queue & telemetry)', () => {
     assert.equal(res2.int2.assistantText, 'reset ok')
   })
 
+  it('queues context switches behind active work across different cwds and handles switch failures', () => {
+    const sent = []
+    const switches = []
+    let idle = true
+    let currentFile = '/tmp/ctx-a.jsonl'
+    let currentCwd = '/repo/a'
+
+    const core = BridgeCore({
+      sendUserMessage: (msg) => {
+        sent.push({ msg, file: currentFile, cwd: currentCwd })
+        idle = false
+      },
+      switchSession: (file, cwd) => {
+        switches.push({ file, cwd })
+      },
+      getInfo: () => ({
+        agent: 'Alpha',
+        sessionFile: currentFile,
+        cwd: currentCwd,
+      }),
+      isIdle: () => idle,
+    })
+
+    const completeTurn = (text) => {
+      core.onAgentStart()
+      core.onTurnEnd({
+        message: { role: 'assistant', content: [{ type: 'text', text }] },
+      })
+      idle = true
+      core.onAgentSettled({ aborted: false })
+    }
+
+    const res = {}
+    core.handleRequest(
+      {
+        id: 'a1',
+        op: 'follow',
+        message: 'work in A',
+        await: true,
+        targetContext: {
+          sessionFile: '/tmp/ctx-a.jsonl',
+          sessionName: 'Repo A',
+          cwd: '/repo/a',
+        },
+      },
+      (r) => (res.a1 = r),
+    )
+    core.handleRequest(
+      {
+        id: 'b1',
+        op: 'follow',
+        message: 'work in B',
+        await: true,
+        targetContext: {
+          sessionFile: '/tmp/ctx-b.jsonl',
+          sessionName: 'Repo B',
+          cwd: '/repo/b',
+        },
+      },
+      (r) => (res.b1 = r),
+    )
+    core.handleRequest(
+      {
+        id: 'c1',
+        op: 'follow',
+        message: 'work in C',
+        await: true,
+        targetContext: {
+          sessionFile: '/tmp/ctx-c.jsonl',
+          sessionName: 'Repo C',
+          cwd: '/repo/c',
+        },
+      },
+      (r) => (res.c1 = r),
+    )
+
+    assert.equal(sent.length, 1)
+    assert.equal(switches.length, 0)
+
+    completeTurn('done A')
+    assert.equal(res.a1.assistantText, 'done A')
+    assert.deepEqual(switches[0], {
+      file: '/tmp/ctx-b.jsonl',
+      cwd: '/repo/b',
+    })
+    assert.equal(sent.length, 1)
+    assert.equal(core.handleStatus().contextSwitching, true)
+
+    currentFile = '/tmp/ctx-b.jsonl'
+    currentCwd = '/repo/b'
+    core.onSessionStarted()
+    assert.equal(sent.length, 2)
+    assert.deepEqual(sent[1], {
+      msg: 'work in B',
+      file: '/tmp/ctx-b.jsonl',
+      cwd: '/repo/b',
+    })
+
+    completeTurn('done B')
+    assert.equal(res.b1.assistantText, 'done B')
+    assert.deepEqual(switches[1], {
+      file: '/tmp/ctx-c.jsonl',
+      cwd: '/repo/c',
+    })
+    core.onContextSwitchFailed(new Error('missing session'))
+    assert.equal(res.c1.ok, false)
+    assert.match(res.c1.error, /missing session/)
+    assert.equal(core.handleStatus().busy, false)
+  })
+
   it('refuses switch_context while busy and allows it when idle', () => {
     const h = createHarness()
     let reply
@@ -241,5 +351,66 @@ describe('BridgeServer + ControlClient over Unix domain socket', () => {
       await server.stop()
     }
     assert.equal(fs.existsSync(socketPath), false)
+  })
+
+  it('streams dispatched lifecycle events per queued item over UDS before final response', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'page-sock-evt-'))
+    const socketPath = path.join(dir, '.control.sock')
+    let idle = true
+    const timeline = []
+
+    const core = BridgeCore({
+      sendUserMessage: (msg) => {
+        timeline.push(`send:${msg}`)
+        idle = false
+        setTimeout(() => {
+          core.onAgentStart()
+          core.onTurnEnd({
+            message: {
+              role: 'assistant',
+              content: [{ type: 'text', text: `done:${msg}` }],
+            },
+          })
+          idle = true
+          core.onAgentSettled({ aborted: false })
+        }, 20)
+      },
+      getInfo: () => ({
+        agent: 'Alpha',
+        sessionFile: '/tmp/s.jsonl',
+        cwd: dir,
+      }),
+      isIdle: () => idle,
+    })
+
+    const server = BridgeServer({ socketPath, core })
+    await server.start()
+
+    try {
+      const client = ControlClient({ socketPath })
+      const p1 = client.request(
+        { id: 'm1', op: 'follow', message: 'first', await: true },
+        {
+          onEvent: (evt) => timeline.push(`evt:${evt.id}:${evt.event}`),
+        },
+      )
+      const p2 = client.request(
+        { id: 'm2', op: 'follow', message: 'second', await: true },
+        {
+          onEvent: (evt) => timeline.push(`evt:${evt.id}:${evt.event}`),
+        },
+      )
+
+      const [r1, r2] = await Promise.all([p1, p2])
+      assert.equal(r1.assistantText, 'done:first')
+      assert.equal(r2.assistantText, 'done:second')
+
+      const idxSend2 = timeline.indexOf('send:second')
+      const idxEvt2 = timeline.indexOf('evt:m2:dispatched')
+      assert.ok(idxSend2 >= 0 && idxEvt2 > idxSend2)
+    } finally {
+      await server.stop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

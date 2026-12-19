@@ -1,7 +1,7 @@
 const defaultNet = require('node:net')
 
 const ControlClient = ({ net = defaultNet, socketPath } = {}) => {
-  const request = (payload, { timeoutMs = 0 } = {}) =>
+  const request = (payload, { timeoutMs = 0, onEvent } = {}) =>
     new Promise((resolve, reject) => {
       const socket = net.createConnection(socketPath)
       let buffer = ''
@@ -29,25 +29,43 @@ const ControlClient = ({ net = defaultNet, socketPath } = {}) => {
         socket.write(`${JSON.stringify(payload)}\n`)
       })
 
-      socket.on('data', (chunk) => {
-        buffer += chunk.toString('utf8')
-        const idx = buffer.indexOf('\n')
-        if (idx === -1) return
-        const line = buffer.slice(0, idx).trim()
+      const processLine = (line) => {
+        if (!line) return
+        let parsed
         try {
-          finish(null, JSON.parse(line))
+          parsed = JSON.parse(line)
         } catch (err) {
           finish(new Error(`Invalid JSON response from agent: ${err.message}`))
+          return
+        }
+        if (
+          parsed &&
+          typeof parsed.event === 'string' &&
+          parsed.ok === undefined
+        ) {
+          try {
+            onEvent?.(parsed)
+          } catch {}
+          return
+        }
+        finish(null, parsed)
+      }
+
+      socket.on('data', (chunk) => {
+        buffer += chunk.toString('utf8')
+        let idx
+        while (!done && (idx = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, idx).trim()
+          buffer = buffer.slice(idx + 1)
+          processLine(line)
         }
       })
 
       socket.once('end', () => {
         if (!done) {
           if (buffer.trim()) {
-            try {
-              finish(null, JSON.parse(buffer.trim()))
-              return
-            } catch {}
+            processLine(buffer.trim())
+            if (done) return
           }
           finish(new Error('Agent control socket closed before responding.'))
         }

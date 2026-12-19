@@ -28,6 +28,7 @@ const parseArgs = (argv = []) => {
     'clear-queue',
     'all',
     'global',
+    'stream-events',
   ])
 
   let i = 0

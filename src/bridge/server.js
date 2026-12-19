@@ -57,6 +57,15 @@ const BridgeServer = ({
         } catch {}
       }
 
+      const notify = (event) => {
+        if (settled) return
+        try {
+          if (!socket.destroyed) {
+            socket.write(`${JSON.stringify(event)}\n`)
+          }
+        } catch {}
+      }
+
       socket.on('close', () => {
         if (!settled) {
           settled = true
@@ -85,7 +94,7 @@ const BridgeServer = ({
           respond({ ok: false, error: 'Invalid JSON request.' })
           return
         }
-        cancelWaiter = core.handleRequest(req, respond) || (() => {})
+        cancelWaiter = core.handleRequest(req, respond, notify) || (() => {})
       })
     })
 

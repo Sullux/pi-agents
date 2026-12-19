@@ -9,6 +9,7 @@ const handleControlCommand = async ({
   contextManager,
   agentsRoot,
   clientFactory = ControlClient,
+  onControlEvent,
   stdout,
   stderr,
 }) => {
@@ -19,7 +20,7 @@ const handleControlCommand = async ({
     const sig =
       command === 'interrupt'
         ? `page interrupt <agent> ["<message>"] [--cancel|--clear-queue] [--await] [--context "<name>"] [--json]`
-        : `page ${command} <agent> "<message>" [--await] [--context "<name>"] [--json]`
+        : `page ${command} <agent> "<message>" [--await] [--context "<name>"] [--stream-events] [--json]`
     stderr(`Usage: ${sig}`)
     return 1
   }
@@ -27,6 +28,7 @@ const handleControlCommand = async ({
   const socketPath = resolveControlSocketPath({ agentsRoot, agent })
   const client = clientFactory({ socketPath })
 
+  let targetContext = null
   if (flags.context) {
     const target = contextManager.get(agent, flags.context)
     if (!target) {
@@ -35,11 +37,19 @@ const handleControlCommand = async ({
       )
       return 1
     }
-    try {
-      await ensureTargetContext({ client, context: target })
-    } catch (err) {
-      stderr(`Error: ${err.message}`)
-      return 1
+    if (command === 'follow') {
+      targetContext = {
+        sessionFile: target.sessionFile,
+        sessionName: target.name,
+        cwd: target.cwd,
+      }
+    } else {
+      try {
+        await ensureTargetContext({ client, context: target })
+      } catch (err) {
+        stderr(`Error: ${err.message}`)
+        return 1
+      }
     }
   }
 
@@ -48,14 +58,22 @@ const handleControlCommand = async ({
     op: command,
     message,
     await: shouldAwait,
+    ...(targetContext ? { targetContext } : {}),
     ...(command === 'interrupt'
       ? { cancel: Boolean(flags.cancel || flags['clear-queue']) }
       : {}),
   }
 
+  const onEvent = (evt) => {
+    if (typeof onControlEvent === 'function') onControlEvent(evt)
+    if (flags['stream-events']) {
+      stderr(`${JSON.stringify(evt)}\n`)
+    }
+  }
+
   let res
   try {
-    res = await client.request(payload)
+    res = await client.request(payload, { onEvent })
   } catch (err) {
     stderr(`Error: ${err.message}`)
     return 1

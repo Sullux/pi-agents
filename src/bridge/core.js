@@ -14,6 +14,8 @@ const BridgeCore = ({
   let busy = false
   let activeRun = null
   let midRunCompacting = false
+  let contextSwitching = false
+  let switchingTarget = null
   let externalAbort = false
   let lastResult = null
   const queue = []
@@ -29,11 +31,29 @@ const BridgeCore = ({
   })
 
   const resolveWaiters = (waiters, payload) => {
-    for (const resolve of waiters) {
+    for (const waiter of waiters) {
+      const resolve = typeof waiter === 'function' ? waiter : waiter?.resolve
       try {
-        resolve(payload)
+        resolve?.(payload)
       } catch {}
     }
+  }
+
+  const notifyWaiters = (waiters, event) => {
+    for (const waiter of waiters) {
+      if (typeof waiter === 'object' && waiter?.notify) {
+        try {
+          waiter.notify(event)
+        } catch {}
+      }
+    }
+  }
+
+  const needsContextSwitch = (item) => {
+    const targetFile = item?.targetContext?.sessionFile
+    if (!targetFile) return false
+    const currentFile = getInfo()?.sessionFile
+    return currentFile !== targetFile
   }
 
   const dispatchRun = (item) => {
@@ -41,6 +61,11 @@ const BridgeCore = ({
     busy = true
     try {
       sendUserMessage(item.message)
+      notifyWaiters(activeRun.waiters, {
+        event: 'dispatched',
+        id: item.id || null,
+        op: item.op,
+      })
     } catch (err) {
       const failed = activeRun
       activeRun = null
@@ -54,13 +79,60 @@ const BridgeCore = ({
   }
 
   const pumpQueue = () => {
+    if (busy || midRunCompacting || contextSwitching) return
     while (queue.length > 0) {
       const next = queue.shift()
-      if (!next.cancelled) {
-        dispatchRun(next)
+      if (next.cancelled) continue
+      if (needsContextSwitch(next)) {
+        contextSwitching = true
+        switchingTarget = next.targetContext.sessionFile
+        queue.unshift(next)
+        try {
+          switchSession(next.targetContext.sessionFile, next.targetContext.cwd)
+        } catch (err) {
+          onContextSwitchFailed(err)
+          return
+        }
+        if (
+          contextSwitching &&
+          getInfo()?.sessionFile === next.targetContext.sessionFile
+        ) {
+          contextSwitching = false
+          switchingTarget = null
+          continue
+        }
         return
       }
+      dispatchRun(next)
+      return
     }
+  }
+
+  const onSessionStarted = () => {
+    contextSwitching = false
+    switchingTarget = null
+    pumpQueue()
+  }
+
+  const onContextSwitchFailed = (err) => {
+    const failedTarget = switchingTarget
+    contextSwitching = false
+    switchingTarget = null
+    const message = err?.message || String(err || 'Context switch failed.')
+    const kept = []
+    for (const item of queue) {
+      if (
+        !item.cancelled &&
+        failedTarget &&
+        item.targetContext?.sessionFile === failedTarget
+      ) {
+        resolveWaiters(item.waiters, { ok: false, error: message })
+      } else {
+        kept.push(item)
+      }
+    }
+    queue.splice(0, queue.length, ...kept)
+    pumpQueue()
   }
 
   const enqueue = (item, { front = false } = {}) => {
@@ -68,8 +140,8 @@ const BridgeCore = ({
     else queue.push(item)
   }
 
-  const attachQueuedWaiter = (item, resolve) => {
-    item.waiters.push(resolve)
+  const attachQueuedWaiter = (item, resolve, notify) => {
+    item.waiters.push({ resolve, notify })
     return () => {
       item.cancelled = true
       const idx = queue.indexOf(item)
@@ -140,22 +212,30 @@ const BridgeCore = ({
   const handleStatus = () => ({
     ok: true,
     ...getInfo(),
-    busy: busy || midRunCompacting || !isIdle(),
+    busy: busy || midRunCompacting || contextSwitching || !isIdle(),
     midRunCompacting,
+    contextSwitching,
     queueDepth: queue.length,
     queue: queue.map((item, idx) => ({
       position: idx + 1,
       id: item.id || null,
       op: item.op,
+      context: item.targetContext?.sessionName || null,
       preview: String(item.message || '').slice(0, 80),
     })),
     activeOp: activeRun?.op || null,
     lastResult,
   })
 
-  const handleRequest = (req, respond) => {
-    const { id = '', op, message = '', await: shouldAwait = false } = req || {}
-    const runBusy = busy || midRunCompacting || !isIdle()
+  const handleRequest = (req, respond, notify = () => {}) => {
+    const {
+      id = '',
+      op,
+      message = '',
+      await: shouldAwait = false,
+      targetContext = null,
+    } = req || {}
+    const runBusy = busy || midRunCompacting || contextSwitching || !isIdle()
 
     if (op === 'status') {
       respond(handleStatus())
@@ -172,7 +252,7 @@ const BridgeCore = ({
         return () => {}
       }
       respond({ ok: true, switching: true })
-      switchSession(req.sessionFile)
+      switchSession(req.sessionFile, req.cwd)
       return () => {}
     }
 
@@ -182,27 +262,27 @@ const BridgeCore = ({
         return () => {}
       }
       if (!runBusy && queue.length === 0) {
-        const waiters = shouldAwait ? [respond] : []
+        const waiters = shouldAwait ? [{ resolve: respond, notify }] : []
         dispatchRun({ id, op: 'steer', message, waiters })
         if (!shouldAwait) {
           respond({ ok: true, queued: false, delivered: 'immediate' })
         }
         return () => {}
       }
-      if (runBusy) {
+      if (runBusy && !contextSwitching) {
         if (!activeRun) activeRun = createRun({ op: 'tui' })
         sendUserMessage(message, { deliverAs: 'steer' })
         if (shouldAwait) {
-          activeRun.waiters.push(respond)
+          activeRun.waiters.push({ resolve: respond, notify })
         } else {
           respond({ ok: true, queued: false, delivered: 'steer' })
         }
         return () => {}
       }
-      // Micro-window: idle while queue has pending item
+      // Micro-window: idle while queue has pending item, or context switch in progress
       const item = { id, op: 'steer', message, waiters: [], cancelled: false }
       enqueue(item, { front: true })
-      if (shouldAwait) return attachQueuedWaiter(item, respond)
+      if (shouldAwait) return attachQueuedWaiter(item, respond, notify)
       respond({ ok: true, queued: true, position: 1 })
       return () => {}
     }
@@ -212,19 +292,38 @@ const BridgeCore = ({
         respond({ ok: false, error: 'Follow message is required.' })
         return () => {}
       }
-      if (!runBusy && queue.length === 0) {
-        const waiters = shouldAwait ? [respond] : []
-        dispatchRun({ id, op: 'follow', message, waiters })
+      const item = {
+        id,
+        op: 'follow',
+        message,
+        targetContext,
+        waiters: [],
+        cancelled: false,
+      }
+      if (!runBusy && queue.length === 0 && !needsContextSwitch(item)) {
+        if (shouldAwait) item.waiters.push({ resolve: respond, notify })
+        dispatchRun(item)
         if (!shouldAwait) {
           respond({ ok: true, queued: false, delivered: 'immediate' })
         }
         return () => {}
       }
-      const item = { id, op: 'follow', message, waiters: [], cancelled: false }
       enqueue(item)
-      if (shouldAwait) return attachQueuedWaiter(item, respond)
-      respond({ ok: true, queued: true, position: queue.length })
-      return () => {}
+      const cancelWaiter = shouldAwait
+        ? attachQueuedWaiter(item, respond, notify)
+        : () => {}
+      if (!runBusy && !contextSwitching) {
+        pumpQueue()
+      }
+      if (!shouldAwait) {
+        respond({
+          ok: true,
+          queued: true,
+          switching: Boolean(needsContextSwitch(item)),
+          position: queue.length,
+        })
+      }
+      return cancelWaiter
     }
 
     if (op === 'interrupt') {
@@ -242,13 +341,16 @@ const BridgeCore = ({
             id,
             op: 'interrupt',
             message,
+            targetContext,
             waiters: [],
             cancelled: false,
           }
           enqueue(item, { front: true })
-          if (shouldAwait) cancelWaiter = attachQueuedWaiter(item, respond)
+          if (shouldAwait) {
+            cancelWaiter = attachQueuedWaiter(item, respond, notify)
+          }
         } else if (shouldAwait && activeRun) {
-          activeRun.waiters.push(respond)
+          activeRun.waiters.push({ resolve: respond, notify })
         } else if (shouldAwait) {
           respond({
             ok: true,
@@ -285,7 +387,7 @@ const BridgeCore = ({
       }
 
       if (hasMessage) {
-        const waiters = shouldAwait ? [respond] : []
+        const waiters = shouldAwait ? [{ resolve: respond, notify }] : []
         dispatchRun({ id, op: 'interrupt', message, waiters })
         if (!shouldAwait) {
           respond({
@@ -322,6 +424,8 @@ const BridgeCore = ({
       activeRun = null
     }
     busy = false
+    contextSwitching = false
+    switchingTarget = null
     const drained = queue.splice(0, queue.length)
     for (const item of drained) resolveWaiters(item.waiters, errPayload)
   }
@@ -333,6 +437,8 @@ const BridgeCore = ({
     onToolExecutionEnd,
     onTurnEnd,
     onAgentSettled,
+    onSessionStarted,
+    onContextSwitchFailed,
     handleStatus,
     handleRequest,
     shutdown,

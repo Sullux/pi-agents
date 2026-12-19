@@ -67,15 +67,12 @@ const handleContextCommand = async ({
     const client = clientFactory({ socketPath })
     try {
       const status = await client.request({ op: 'status' }, { timeoutMs: 1000 })
-      if (
-        status?.ok &&
-        status.sessionFile !== res.context.sessionFile &&
-        status.cwd === res.context.cwd
-      ) {
+      if (status?.ok && status.sessionFile !== res.context.sessionFile) {
         const sw = await client.request({
           op: 'switch_context',
           sessionFile: res.context.sessionFile,
           sessionName: res.context.name,
+          cwd: res.context.cwd,
         })
         if (!sw?.ok) {
           stderr(
@@ -86,11 +83,6 @@ const handleContextCommand = async ({
             targetSessionFile: res.context.sessionFile,
           })
         }
-      } else if (status?.ok && status.cwd !== res.context.cwd) {
-        stdout(
-          `Switched active context to '${res.context.name}' (restart agent to apply new cwd: ${res.context.cwd})`,
-        )
-        return 0
       }
     } catch {}
 

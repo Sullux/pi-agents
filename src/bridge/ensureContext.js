@@ -13,15 +13,11 @@ const ensureTargetContext = async ({ client, context }) => {
   ) {
     return
   }
-  if (status.cwd && context.cwd && status.cwd !== context.cwd) {
-    throw new Error(
-      `Agent is running in '${status.cwd}', while context '${context.name}' requires '${context.cwd}'. Start it with: page start ${status.agent || '<agent>'} --context "${context.name}"`,
-    )
-  }
   const sw = await client.request({
     op: 'switch_context',
     sessionFile: context.sessionFile,
     sessionName: context.name,
+    cwd: context.cwd,
   })
   if (!sw?.ok) {
     throw new Error(
