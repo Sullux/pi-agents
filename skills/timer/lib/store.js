@@ -7,12 +7,23 @@ const schedulesPlugin = require('@sullux/event-engine-schedules-plugin')
 
 const shellQuote = (str) => `'${String(str).replace(/'/g, `'\\''`)}'`
 
+const toSlug = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
 const formatTargetCmd = (targetEvent) => {
   if (!targetEvent || typeof targetEvent !== 'object') return ''
   const p = targetEvent.payload || {}
   if (targetEvent.type === 'timer.exec.requested' && p.cmd) return p.cmd
   if (targetEvent.type === 'timer.follow.requested' && p.follow) {
-    const parts = [p.pageBin || 'page', 'follow', shellQuote(p.follow)]
+    const parts = [
+      p.pageBin || 'page',
+      `agents.${toSlug(p.follow) || p.follow}`,
+      'follow',
+    ]
     if (p.context) parts.push('--context', shellQuote(p.context))
     parts.push(shellQuote(p.message || ''))
     return parts.join(' ')

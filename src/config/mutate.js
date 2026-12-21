@@ -1,3 +1,10 @@
+const {
+  isPlainObject,
+  deepMerge,
+  unsetByDotPath,
+  parseInlineYaml,
+} = require('./yamlPatch')
+
 const NUMERIC_KEYS = new Set([
   'compaction.thresholdTokens',
   'compaction.maxContextTokens',
@@ -23,6 +30,22 @@ const ALLOWED_SCALARS = new Set([
   'compaction.thresholdTokens',
   'compaction.maxContextTokens',
   'compaction.thresholdPercent',
+])
+
+const ALLOWED_TOP_KEYS = new Set([
+  'name',
+  'template',
+  'model',
+  'thinking',
+  'home',
+  'context',
+  'cwd',
+  'skills',
+  'extensions',
+  'contextRoots',
+  'instructions',
+  'compaction',
+  'env',
 ])
 
 const coerceScalar = (key, rawValue) => {
@@ -87,9 +110,89 @@ const applyListUpdate = (current = [], rawValue) => {
   return str ? [str] : []
 }
 
+const validatePatch = (patch) => {
+  if (!isPlainObject(patch)) {
+    throw new Error('YAML patch must be an object.')
+  }
+  for (const key of Object.keys(patch)) {
+    if (!ALLOWED_TOP_KEYS.has(key)) {
+      throw new Error(
+        `Unsupported agent config key '${key}'. Allowed: ${[...ALLOWED_TOP_KEYS].join(', ')}`,
+      )
+    }
+  }
+  if (patch.compaction !== undefined) {
+    if (!isPlainObject(patch.compaction)) {
+      throw new Error("'compaction' must be an object.")
+    }
+    for (const cKey of [
+      'thresholdTokens',
+      'maxContextTokens',
+      'thresholdPercent',
+    ]) {
+      if (
+        patch.compaction[cKey] !== undefined &&
+        patch.compaction[cKey] !== null
+      ) {
+        const num = Number(patch.compaction[cKey])
+        if (!Number.isFinite(num) || num <= 0) {
+          throw new Error(
+            `Invalid positive number for 'compaction.${cKey}': ${patch.compaction[cKey]}`,
+          )
+        }
+        patch.compaction[cKey] = num
+      }
+    }
+  }
+  if (patch.env !== undefined && !isPlainObject(patch.env)) {
+    throw new Error("'env' must be an object.")
+  }
+}
+
+const mergeAgentSettings = ({ agentConfig, agentName, patchInput }) => {
+  const existing = agentConfig.loadWithSource(agentName)
+  if (!existing) {
+    throw new Error(`Agent '${agentName}' not found.`)
+  }
+  const patch = isPlainObject(patchInput)
+    ? patchInput
+    : parseInlineYaml(patchInput)
+  validatePatch(patch)
+  const merged = deepMerge(existing.data || {}, patch)
+  const filePath = agentConfig.saveYaml(existing.id || agentName, merged)
+  return {
+    agent: existing.slug || agentName,
+    patch,
+    data: merged,
+    filePath,
+  }
+}
+
+const unsetAgentSettings = ({ agentConfig, agentName, keys = [] }) => {
+  const existing = agentConfig.loadWithSource(agentName)
+  if (!existing) {
+    throw new Error(`Agent '${agentName}' not found.`)
+  }
+  if (!keys.length) {
+    throw new Error('At least one key is required to unset.')
+  }
+  const data = JSON.parse(JSON.stringify(existing.data || {}))
+  const removed = []
+  for (const key of keys) {
+    if (unsetByDotPath(data, key)) removed.push(key)
+  }
+  const filePath = agentConfig.saveYaml(existing.id || agentName, data)
+  return {
+    agent: existing.slug || agentName,
+    removed,
+    data,
+    filePath,
+  }
+}
+
 const setAgentSetting = ({ agentConfig, agentName, key, rawValue }) => {
   if (!agentName || !key || rawValue === undefined) {
-    throw new Error('Usage: page set <agent> <key> <value>')
+    throw new Error('Usage: page agents.<slug> set <yaml>')
   }
 
   const existing = agentConfig.loadWithSource(agentName)
@@ -101,15 +204,11 @@ const setAgentSetting = ({ agentConfig, agentName, key, rawValue }) => {
     const envMap =
       data.env && typeof data.env === 'object' ? { ...data.env } : {}
     const str = String(rawValue).trim()
-    if (str === 'unset') {
-      delete envMap[envKey]
-    } else if (str === 'null') {
-      envMap[envKey] = null
-    } else {
-      envMap[envKey] = String(rawValue)
-    }
+    if (str === 'unset') delete envMap[envKey]
+    else if (str === 'null') envMap[envKey] = null
+    else envMap[envKey] = String(rawValue)
     data.env = envMap
-    const filePath = agentConfig.saveYaml(agentName, data)
+    const filePath = agentConfig.saveYaml(existing?.id || agentName, data)
     return { key, value: envMap[envKey], filePath, data }
   }
 
@@ -126,7 +225,7 @@ const setAgentSetting = ({ agentConfig, agentName, key, rawValue }) => {
     } else {
       data[top] = updated
     }
-    const filePath = agentConfig.saveYaml(agentName, data)
+    const filePath = agentConfig.saveYaml(existing?.id || agentName, data)
     return { key, value: updated, filePath, data }
   }
 
@@ -155,12 +254,14 @@ const setAgentSetting = ({ agentConfig, agentName, key, rawValue }) => {
     data[key] = coerced
   }
 
-  const filePath = agentConfig.saveYaml(agentName, data)
+  const filePath = agentConfig.saveYaml(existing?.id || agentName, data)
   return { key, value: coerced, filePath, data }
 }
 
 module.exports = {
   setAgentSetting,
+  mergeAgentSettings,
+  unsetAgentSettings,
   coerceScalar,
   applyListUpdate,
 }

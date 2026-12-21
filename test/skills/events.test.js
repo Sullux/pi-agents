@@ -146,8 +146,8 @@ describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, fed
       assert.equal(dispatched.length, 1)
       assert.equal(dispatched[0].bin, 'page')
       assert.deepEqual(dispatched[0].args.slice(0, 4), [
+        'agents.alpha',
         'follow',
-        'Alpha',
         '--context',
         'Messages: Beta',
       ])
@@ -304,7 +304,8 @@ describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, fed
       const code = await subPromise
       assert.equal(code, 0)
       assert.equal(followed.length, 1)
-      assert.equal(followed[0].args[1], 'Alpha')
+      assert.equal(followed[0].args[0], 'agents.alpha')
+      assert.equal(followed[0].args[1], 'follow')
       assert.ok(
         formatEventEnvelope({ type: 'x', payload: {} }).includes(
           '[EVENT x@1.0.0]',
@@ -386,7 +387,8 @@ describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, fed
 
         await new Promise((r) => setTimeout(r, 120))
         assert.equal(dispatched.length, 1)
-        assert.equal(dispatched[0].args[1], 'Researcher')
+        assert.equal(dispatched[0].args[0], 'agents.researcher')
+        assert.equal(dispatched[0].args[1], 'follow')
         assert.ok(dispatched[0].args[4].includes('Please audit PR #99'))
 
         // Verify communications-plugin projected into coms_interactions
@@ -422,7 +424,8 @@ describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, fed
 
         await new Promise((r) => setTimeout(r, 160))
         assert.equal(dispatched.length, 2)
-        assert.equal(dispatched[1].args[1], 'Planner')
+        assert.equal(dispatched[1].args[0], 'agents.planner')
+        assert.equal(dispatched[1].args[1], 'follow')
         assert.equal(dispatched[1].args[4], 'Time is up!')
       } finally {
         streams.close()

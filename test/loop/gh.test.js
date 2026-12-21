@@ -180,8 +180,8 @@ describe('createCliDispatch (decoupled coordinate loop dispatch)', () => {
     assert.equal(calls.length, 1)
     assert.equal(calls[0].cmd, 'page')
     assert.deepEqual(calls[0].args, [
+      'agents.alpha',
       'follow',
-      'Alpha',
       '--await',
       '--json',
       '--context',

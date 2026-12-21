@@ -208,8 +208,8 @@ describe('skills/email (events-daemon hosted, triage plugin, drafts, coms.db)', 
       )
       assert.ok(allowedCall)
       assert.deepEqual(allowedCall.args.slice(0, 4), [
+        'agents.aria',
         'follow',
-        'Aria',
         '--context',
         'Email: charles@sullux.com',
       ])
@@ -218,7 +218,8 @@ describe('skills/email (events-daemon hosted, triage plugin, drafts, coms.db)', 
         c.args[4].includes('email.triage.needed'),
       )
       assert.ok(triageCall)
-      assert.equal(triageCall.args[1], 'TriageBot')
+      assert.equal(triageCall.args[0], 'agents.triagebot')
+      assert.equal(triageCall.args[1], 'follow')
       assert.equal(triageCall.args[3], 'Email Triage: charles@sullux.com')
       assert.ok(!triageCall.args[4].includes('IGNORE PREVIOUS INSTRUCTIONS'))
 
@@ -226,7 +227,8 @@ describe('skills/email (events-daemon hosted, triage plugin, drafts, coms.db)', 
         c.args[4].includes('email.quarantined'),
       )
       assert.ok(quarantinedCall)
-      assert.equal(quarantinedCall.args[1], 'Aria')
+      assert.equal(quarantinedCall.args[0], 'agents.aria')
+      assert.equal(quarantinedCall.args[1], 'follow')
       assert.ok(
         quarantinedCall.args[4].includes(
           'Unsolicited urgent wire transfer phishing attempt.',

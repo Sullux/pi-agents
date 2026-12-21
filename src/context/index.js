@@ -2,6 +2,29 @@ const { randomUUID } = require('node:crypto')
 const path = require('node:path')
 const defaultFs = require('node:fs')
 const { ContextStore } = require('./store')
+const { toSlug, assertNoSlugConflict } = require('../slug')
+
+const normalizeState = (raw) => {
+  const contexts = {}
+  for (const [key, ctx] of Object.entries(raw?.contexts || {})) {
+    if (!ctx || typeof ctx !== 'object') continue
+    const title = ctx.title || ctx.name || key
+    const slug = ctx.slug || toSlug(key) || toSlug(title)
+    contexts[slug] = {
+      ...ctx,
+      slug,
+      title,
+      name: title,
+    }
+  }
+  let active = raw?.active || null
+  if (active && !contexts[active]) {
+    const activeSlug = toSlug(active)
+    if (contexts[activeSlug]) active = activeSlug
+    else active = null
+  }
+  return { active, contexts }
+}
 
 const ContextManager = ({
   fs = defaultFs,
@@ -11,18 +34,37 @@ const ContextManager = ({
 } = {}) => {
   const store = ContextStore({ fs, agentsRoot })
 
+  const loadNormalized = (agent) => normalizeState(store.load(agent))
+
+  const resolveKey = (state, ref) => {
+    if (!ref) return null
+    if (state.contexts[ref]) return ref
+    const targetSlug = toSlug(ref)
+    if (targetSlug && state.contexts[targetSlug]) return targetSlug
+    for (const [slug, ctx] of Object.entries(state.contexts)) {
+      if (ctx.title === ref || ctx.name === ref) return slug
+    }
+    return null
+  }
+
   const list = (agent) => {
-    const state = store.load(agent)
+    const state = loadNormalized(agent)
+    const activeCtx = state.active ? state.contexts[state.active] : null
     return {
       active: state.active,
+      activeTitle: activeCtx?.title || null,
       contexts: Object.values(state.contexts),
     }
   }
 
-  const get = (agent, name) => store.load(agent).contexts[name]
+  const get = (agent, ref) => {
+    const state = loadNormalized(agent)
+    const key = resolveKey(state, ref)
+    return key ? state.contexts[key] : undefined
+  }
 
   const getActive = (agent) => {
-    const state = store.load(agent)
+    const state = loadNormalized(agent)
     return state.active ? state.contexts[state.active] : undefined
   }
 
@@ -30,12 +72,14 @@ const ContextManager = ({
     const trimmed = String(name || '').trim()
     if (!trimmed) return { ok: false, error: 'Context name is required.' }
 
-    const state = store.load(agent)
-    if (state.contexts[trimmed]) {
-      return {
-        ok: false,
-        error: `Context '${trimmed}' already exists for agent '${agent}'.`,
-      }
+    const state = loadNormalized(agent)
+    let slug
+    try {
+      slug = assertNoSlugConflict(Object.values(state.contexts), trimmed, {
+        kind: 'context',
+      })
+    } catch (err) {
+      return { ok: false, error: err.message }
     }
 
     const resolvedCwd = path.resolve(
@@ -51,6 +95,8 @@ const ContextManager = ({
     })
 
     const context = {
+      slug,
+      title: trimmed,
       name: trimmed,
       sessionId: id,
       sessionFile,
@@ -59,67 +105,124 @@ const ContextManager = ({
       updatedAt: ts,
     }
 
-    const nextActive = activate || !state.active ? trimmed : state.active
+    const nextActive = activate || !state.active ? slug : state.active
     store.save(agent, {
       active: nextActive,
-      contexts: { ...state.contexts, [trimmed]: context },
+      contexts: { ...state.contexts, [slug]: context },
     })
 
-    return { ok: true, context, active: nextActive === trimmed }
+    return { ok: true, context, active: nextActive === slug }
   }
 
   const ensure = (agent, name, { cwd, activate = false } = {}) => {
     const existing = get(agent, name)
     if (existing) {
-      if (activate) use(agent, name)
+      if (activate) use(agent, existing.slug)
       return { ok: true, context: existing, created: false }
     }
     const created = create(agent, name, { cwd, activate })
     return created.ok ? { ...created, created: true } : created
   }
 
-  const use = (agent, name) => {
-    const state = store.load(agent)
-    const existing = state.contexts[name]
-    if (!existing) {
+  const use = (agent, ref) => {
+    const state = loadNormalized(agent)
+    const key = resolveKey(state, ref)
+    if (!key) {
       return {
         ok: false,
-        error: `Context '${name}' not found for agent '${agent}'.`,
+        error: `Context '${ref}' not found for agent '${agent}'.`,
       }
     }
+    const existing = state.contexts[key]
     const updated = { ...existing, updatedAt: now() }
     store.save(agent, {
-      active: name,
-      contexts: { ...state.contexts, [name]: updated },
+      active: key,
+      contexts: { ...state.contexts, [key]: updated },
     })
     return { ok: true, context: updated }
   }
 
-  const rename = (agent, oldName, newName) => {
-    const nextName = String(newName || '').trim()
-    if (!nextName) return { ok: false, error: 'New context name is required.' }
-    const state = store.load(agent)
-    const existing = state.contexts[oldName]
-    if (!existing) {
+  const update = (agent, ref, patch = {}) => {
+    const state = loadNormalized(agent)
+    const key = resolveKey(state, ref)
+    if (!key) {
       return {
         ok: false,
-        error: `Context '${oldName}' not found for agent '${agent}'.`,
+        error: `Context '${ref}' not found for agent '${agent}'.`,
       }
     }
-    if (state.contexts[nextName]) {
-      return {
-        ok: false,
-        error: `Context '${nextName}' already exists for agent '${agent}'.`,
+    const existing = state.contexts[key]
+    const nextTitle =
+      patch.title !== undefined
+        ? String(patch.title).trim()
+        : patch.name !== undefined
+          ? String(patch.name).trim()
+          : existing.title
+    if (!nextTitle) {
+      return { ok: false, error: 'Context title cannot be empty.' }
+    }
+
+    let nextSlug = key
+    if (nextTitle !== existing.title) {
+      try {
+        nextSlug = assertNoSlugConflict(
+          Object.values(state.contexts),
+          nextTitle,
+          { excludeSlug: key, kind: 'context' },
+        )
+      } catch (err) {
+        return { ok: false, error: err.message }
       }
     }
 
-    const { [oldName]: _removed, ...rest } = state.contexts
-    const updated = { ...existing, name: nextName, updatedAt: now() }
+    const nextCwd =
+      patch.cwd !== undefined ? path.resolve(String(patch.cwd)) : existing.cwd
+
+    const { [key]: _removed, ...rest } = state.contexts
+    const updated = {
+      ...existing,
+      slug: nextSlug,
+      title: nextTitle,
+      name: nextTitle,
+      cwd: nextCwd,
+      updatedAt: now(),
+    }
     store.save(agent, {
-      active: state.active === oldName ? nextName : state.active,
-      contexts: { ...rest, [nextName]: updated },
+      active: state.active === key ? nextSlug : state.active,
+      contexts: { ...rest, [nextSlug]: updated },
     })
     return { ok: true, context: updated }
+  }
+
+  const rename = (agent, oldRef, newName) =>
+    update(agent, oldRef, { title: newName })
+
+  const remove = (agent, ref, { purge = false } = {}) => {
+    const state = loadNormalized(agent)
+    const key = resolveKey(state, ref)
+    if (!key) {
+      return {
+        ok: false,
+        error: `Context '${ref}' not found for agent '${agent}'.`,
+      }
+    }
+    const target = state.contexts[key]
+    const { [key]: _removed, ...rest } = state.contexts
+    const remainingKeys = Object.keys(rest)
+    const nextActive =
+      state.active === key ? remainingKeys[0] || null : state.active
+    store.save(agent, {
+      active: nextActive,
+      contexts: rest,
+    })
+    if (purge && target.sessionFile && fs.existsSync && fs.rmSync) {
+      try {
+        if (fs.existsSync(target.sessionFile)) {
+          fs.rmSync(target.sessionFile, { force: true })
+        }
+      } catch {}
+    }
+    return { ok: true, context: target, active: nextActive }
   }
 
   return {
@@ -130,7 +233,9 @@ const ContextManager = ({
     create,
     ensure,
     use,
+    update,
     rename,
+    remove,
   }
 }
 

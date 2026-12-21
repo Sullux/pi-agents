@@ -279,70 +279,67 @@ This eliminates filesystem path hacking and guarantees every agent has the exact
 
 ## 8. CLI Command Specification (`page`)
 
-The `page` CLI provides an ergonomic interface for managing profiles, projects, agents, configurations, and running swarms.
+The `page` CLI follows a uniform `<noun-path> <verb> [args...] [flags]` grammar with universal `--json` support across read, list, status, and streaming commands.
 
 ### Global Options & Precedence
 The active profile is resolved in the following priority:
-1. CLI flag: `-p, --profile <name>`
+1. CLI flag: `-p, --profile <slug>`
 2. Environment variable: `PAGE_PROFILE`
-3. Active profile set via `page use <name>`
+3. Active profile set via `page profiles.<slug> use`
 4. Default fallback: `default` (auto-provisioned at `~/agents`)
 
 ```bash
 page -p work agents list             # Run command against the 'work' profile
-page update                          # Self-update page to the latest version via npm/yarn
+page update                          # Self-update page to the latest version via npm
 ```
 
-### Session Management (`page start`, `page status`, `page stop`)
-```bash
-page start <agent> <project>         # Start single autonomous agent session in this terminal
-page start <agent> <project> --steering "..." # Start with initial operator guidance
-page status [project]                # Display table of active sessions (PID, status, uptime)
-page stop <agent> [--kill]           # Stop an active agent session remotely (SIGTERM/SIGKILL)
-```
-
-### Profile Management (`page profiles`, `page use`)
+### Profiles & Templates
 ```bash
 page profiles list                   # List all registered profiles (marks active with *)
 page profiles add <name> <path>      # Register a profile path (initializes .page/ and .agents/)
-page profiles remove <name>          # Unregister profile (leaves files intact)
-page profiles show [name]            # Show profile details, paths, and environment settings
-page use <name>                      # Set the active persistent profile
+page profiles.<slug> get|use|remove  # Inspect, activate, or unregister profile
+page profiles.<slug> set <yaml>      # Merge overrides into profile.yaml
+page profiles.<slug> unset <key...>  # Remove profile overrides
+page templates list                  # List bundled & profile templates
+page templates.<slug> get            # Inspect template YAML
 ```
 
-### Project Management (`page projects`)
+### Agent Management, Config & Control
 ```bash
-page projects add <repo> [--alias <alias>]
-                                     # Register a project repository (clones into assigned agents)
-page projects list                   # List registered projects and aliases
-page projects show <alias>           # Show project details and assigned agents
-page projects remove <alias>         # Remove project from registry
+page agents list [--running]         # Unified roster with live state, PID, context, model, queue
+page agents add <name> [yaml]        # Register agent (slugified ID, --template, --model, --thinking)
+page agents.<slug> get [--lineage]   # Resolved config, contexts, skills, and live status
+page agents.<slug> set <yaml>        # Deep-merge inline YAML into agent config
+page agents.<slug> unset <key...>    # Remove overrides from agent config
+page agents.<slug> remove [--purge]  # Unregister agent (--purge deletes agent home)
+page agents.<slug>.env get|set|unset # Inspect or edit agent env variables
+
+page agents.<slug> start [-i]        # Start detached background RPC supervisor (or -i interactive TTY)
+page agents.<slug> stop [--kill]     # Stop an active agent session remotely (SIGTERM/SIGKILL)
+page agents.<slug> status            # Live runtime + bridge queue status
+page agents.<slug> follow "<msg>"    # Queue sequential turn (--context, --await, --stream-events)
+page agents.<slug> steer "<msg>"     # Steer active turn mid-flight (--context, --await)
+page agents.<slug> interrupt ["<m>"] # Abort active turn (& preempt) (--cancel, --context, --await)
+page agents.<slug> last              # Print last settled assistant response
 ```
 
-### Agent Management (`page agents`)
+### Contexts, Session Observability & Skills
 ```bash
-page agents add <name> [--model <m>] [--thinking <level>]
-                                     # Create agent directory, identity AGENTS.md, and configuration
-page agents list                     # List all agents in the current profile
-page agents show <name>              # Show agent details, active claims, and recent cycles
-```
+page agents.<slug>.contexts list
+page agents.<slug>.contexts add "<title>" [--cwd <dir>] [--use]
+page agents.<slug>.contexts.<ctx> get|use|set|remove [--purge]
 
-### Environment & Guidance Management (`page env`, `page guide`)
-```bash
-page env edit <agent> <project>      # Open <profile>/<agent>/projects/<project>.env in $EDITOR
-page env show <agent> <project>      # Print resolved environment variables for this agent/project
-page guide edit <agent> <project>    # Open <profile>/<agent>/projects/<project>.md in $EDITOR
-```
+# Session .jsonl verbs (also work directly on agents.<slug> for active context):
+page agents.<slug>.contexts.<ctx> turns [-n <limit>] [--offset <n>] [--from-start]
+page agents.<slug>.contexts.<ctx> read [--turn <id|idx|range>] [--lines <a..b>]
+page agents.<slug>.contexts.<ctx> search "<query>" [--role <r>] [-n <limit>]
+page agents.<slug>.contexts.<ctx> tail [-n <count>] [-f|--follow]
+page format                          # Format .jsonl / NDJSON records from stdin
 
-### Coordination Tooling (`page coord`)
-```bash
-page coord sync                      # Synchronize with coordination board and hub
-page coord board                     # View open issues by workstream, status, owner, and files
-page coord claim <issue> [--plan T]  # Claim an issue with plan and files validation
-page coord release <issue> [--reason]# Release an issue claim
-page coord status <issue> "text"     # Post heartbeat / status progress update
-page coord done <issue> [--pr <url>] # Complete issue and notify dependent issues
-page coord hub "text"                # Post high-level sync update to pinned hub issue
+page skills list
+page skills add <path|--all> [-g] [--force]
+page skills.<slug> get|install|remove [-g] [--force]
+page agents.<slug>.skills list|add|remove [--symlink] [--force]
 ```
 
 ---

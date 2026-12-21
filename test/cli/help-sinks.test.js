@@ -5,9 +5,9 @@ const { join } = require('node:path')
 const { Cli } = require('../../src/cli')
 const { CoordCli } = require('../../skills/coordinate/lib/cli/coordCli')
 
-const UsageAnchor = 'Usage: page <command> [subcommand] [args...] [flags]'
-const SectionAnchor = 'Skills Commands:'
-const VerbAnchor = 'skills install'
+const UsageAnchor = 'Usage: page <noun-path> <verb> [args...] [flags]'
+const SectionAnchor = 'Skills:'
+const VerbAnchor = 'skills.<slug> install'
 
 const CoordUsageAnchor = 'Usage: coord <verb> [args...] [flags]'
 const CoordSectionAnchor = 'Coordination Commands:'

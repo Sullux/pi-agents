@@ -107,6 +107,13 @@ const matchesHookFilter = (hook = {}, event = {}) => {
   return true
 }
 
+const toSlug = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
 const dispatchHookEvent = async ({
   hook,
   event,
@@ -119,7 +126,7 @@ const dispatchHookEvent = async ({
     return { action: 'skipped' }
   }
   if (hook.follow) {
-    const args = ['follow', hook.follow]
+    const args = [`agents.${toSlug(hook.follow) || hook.follow}`, 'follow']
     if (hook.context) {
       const ctx = interpolateEventTemplate(hook.context, event)
       if (ctx) args.push('--context', ctx)
@@ -211,7 +218,7 @@ const startHookStreams = ({
         onEvent: async (evt) => {
           const p = evt.payload || {}
           if (!p.follow || !p.message) return
-          const args = ['follow', String(p.follow)]
+          const args = [`agents.${toSlug(p.follow) || p.follow}`, 'follow']
           if (p.context) args.push('--context', String(p.context))
           args.push(String(p.message))
           await execImpl(pageBin, args)

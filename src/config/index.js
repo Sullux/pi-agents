@@ -5,7 +5,16 @@ const { SystemConfig } = require('./system')
 const { AgentConfig } = require('./agent')
 const { ProfileManager } = require('./profile')
 const { SettingsResolver } = require('./settings')
-const { setAgentSetting } = require('./mutate')
+const {
+  setAgentSetting,
+  mergeAgentSettings,
+  unsetAgentSettings,
+} = require('./mutate')
+const {
+  loadProfileYaml,
+  mergeProfileSettings,
+  unsetProfileSettings,
+} = require('./profileMutate')
 const { parseEnv } = require('./env')
 
 const ConfigLoader = ({
@@ -85,6 +94,25 @@ const ConfigLoader = ({
       settings.resolveAgentSettings(agentName, overrideFlags),
     setAgentSetting: (agentName, key, value) =>
       setAgentSetting({ agentConfig: agent, agentName, key, rawValue: value }),
+    mergeAgentSettings: (agentName, patchInput) =>
+      mergeAgentSettings({ agentConfig: agent, agentName, patchInput }),
+    unsetAgentSettings: (agentName, keys) =>
+      unsetAgentSettings({ agentConfig: agent, agentName, keys }),
+    loadProfileSettings: (profileRef) => {
+      const p = profileMgr.getProfile(profileRef)
+      if (!p) return null
+      return loadProfileYaml({ fs: fsImpl, profilePath: p.path })
+    },
+    mergeProfileSettings: (profileRef, patchInput) =>
+      mergeProfileSettings({
+        fs: fsImpl,
+        profileMgr,
+        profileRef,
+        patchInput,
+      }),
+    unsetProfileSettings: (profileRef, keys) =>
+      unsetProfileSettings({ fs: fsImpl, profileMgr, profileRef, keys }),
+    getTemplateSearchDirs: settings.getTemplateSearchDirs,
     resolveSkillPath: settings.resolveSkillPath,
     resolveExtensionPath: settings.resolveExtensionPath,
     resolveInstanceEnv,

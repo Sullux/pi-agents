@@ -1,5 +1,6 @@
 const path = require('node:path')
 const os = require('node:os')
+const { toSlug, assertNoSlugConflict } = require('../slug')
 
 const ProfileManager = ({
   fs = require('node:fs'),
@@ -37,6 +38,17 @@ const ProfileManager = ({
     if (fs.mkdirSync) fs.mkdirSync(configDir, { recursive: true })
     if (fs.writeFileSync)
       fs.writeFileSync(profilesPath, JSON.stringify(data, null, 2))
+  }
+
+  const findProfileKey = (profiles, ref) => {
+    if (!ref) return null
+    if (profiles[ref]) return ref
+    const targetSlug = toSlug(ref)
+    if (!targetSlug) return null
+    for (const [key, data] of Object.entries(profiles)) {
+      if (toSlug(data?.slug || key) === targetSlug) return key
+    }
+    return null
   }
 
   const ensureProfileStructure = (
@@ -80,34 +92,51 @@ const ProfileManager = ({
   }
 
   const resolveActiveProfileName = (flags = {}, env = process.env) => {
-    if (flags.profile || flags.p) return flags.profile || flags.p
-    if (env.PAGE_PROFILE) return env.PAGE_PROFILE
-    const cfg = loadConfig()
-    if (cfg.activeProfile) return cfg.activeProfile
-    return 'default'
+    const raw =
+      flags.profile ||
+      flags.p ||
+      env.PAGE_PROFILE ||
+      loadConfig().activeProfile ||
+      'default'
+    const profiles = loadProfiles()
+    const key = findProfileKey(profiles, raw)
+    return key ? profiles[key].slug || toSlug(key) : toSlug(raw) || raw
   }
 
   const listProfiles = () => {
     const profiles = loadProfiles()
-    return Object.entries(profiles).map(([name, data]) => ({
-      name,
+    return Object.entries(profiles).map(([key, data]) => ({
+      slug: data?.slug || toSlug(key),
+      name: data?.name || key,
       ...data,
     }))
   }
 
-  const getProfile = (name) => {
+  const getProfile = (ref) => {
     const profiles = loadProfiles()
-    if (!profiles[name]) return undefined
-    ensureProfileStructure(profiles[name].path, name)
-    return { name, ...profiles[name] }
+    const key = findProfileKey(profiles, ref)
+    if (!key) return undefined
+    const entry = profiles[key]
+    const name = entry?.name || key
+    const slug = entry?.slug || toSlug(key)
+    ensureProfileStructure(entry.path, name)
+    return { name, slug, ...entry }
   }
 
   const addProfile = (name, targetPath, options = {}) => {
-    const resolvedPath = path.resolve(targetPath.replace(/^~/, homeDir))
-    ensureProfileStructure(resolvedPath, name, options)
-
     const profiles = loadProfiles()
-    profiles[name] = {
+    const existing = Object.entries(profiles).map(([key, data]) => ({
+      slug: data?.slug || toSlug(key),
+      name: data?.name || key,
+    }))
+    const slug = assertNoSlugConflict(existing, name, { kind: 'profile' })
+    const displayName = String(name).trim()
+    const resolvedPath = path.resolve(targetPath.replace(/^~/, homeDir))
+    ensureProfileStructure(resolvedPath, displayName, options)
+
+    profiles[slug] = {
+      name: displayName,
+      slug,
       path: resolvedPath,
       createdAt: Date.now(),
     }
@@ -115,26 +144,33 @@ const ProfileManager = ({
 
     const cfg = loadConfig()
     if (!cfg.activeProfile || options.use) {
-      cfg.activeProfile = name
+      cfg.activeProfile = slug
       saveConfig(cfg)
     }
 
-    return { name, path: resolvedPath, ...profiles[name] }
+    return { ...profiles[slug] }
   }
 
-  const removeProfile = (name) => {
+  const removeProfile = (ref) => {
     const profiles = loadProfiles()
-    if (!profiles[name]) return false
-    delete profiles[name]
+    const key = findProfileKey(profiles, ref)
+    if (!key) return false
+    delete profiles[key]
     saveProfiles(profiles)
     return true
   }
 
-  const useProfile = (name) => {
+  const useProfile = (ref) => {
+    const profiles = loadProfiles()
+    const key = findProfileKey(profiles, ref)
+    if (!key) {
+      throw new Error(`Profile '${ref}' not found.`)
+    }
+    const slug = profiles[key].slug || toSlug(key)
     const cfg = loadConfig()
-    cfg.activeProfile = name
+    cfg.activeProfile = slug
     saveConfig(cfg)
-    return name
+    return slug
   }
 
   return {

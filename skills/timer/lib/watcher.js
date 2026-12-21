@@ -47,6 +47,13 @@ const computeNextOccurrence = (timer, afterMs) => {
   return null
 }
 
+const toSlug = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
 const dispatchTimerTarget = async (
   timer,
   {
@@ -64,7 +71,7 @@ const dispatchTimerTarget = async (
       return execImpl(timer.cmd, timer)
     }
     const p = target.payload || {}
-    const args = ['follow', String(p.follow)]
+    const args = [`agents.${toSlug(p.follow) || p.follow}`, 'follow']
     if (p.context) args.push('--context', String(p.context))
     args.push(String(p.message || ''))
     return execFileImpl(p.pageBin || 'page', args)

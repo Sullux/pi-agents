@@ -1,3 +1,32 @@
+const VALUELESS_LONG = new Set([
+  'force',
+  'kill',
+  'await',
+  'json',
+  'cancel',
+  'clear-queue',
+  'all',
+  'global',
+  'stream-events',
+  'running',
+  'purge',
+  'use',
+  'from-start',
+  'no-thinking',
+  'compact-tools',
+  'full',
+  'plain',
+  'once',
+  'config',
+  'symlink',
+  'lineage',
+  'interactive',
+  'follow',
+  'help',
+])
+
+const SHORT_VALUE_FLAGS = new Set(['p', 'n'])
+
 const parseArgs = (argv = []) => {
   const args = [...argv]
   if (
@@ -9,27 +38,8 @@ const parseArgs = (argv = []) => {
     return { command: 'help', positionals: [], flags: {} }
   }
 
-  const command = args.shift()
   const positionals = []
   const flags = {}
-
-  // #28: a flag that carries no value must not swallow the token after it. The loop is greedy by
-  // design (--repo <r>, --pr <n>, --plan <p> all read the NEXT arg as their value), so a boolean
-  // has to be declared. Measured before the fix: `coord done 21 --force "attested"` put the
-  // message into flags.force and left `positionals` empty, so the **DONE** comment went out
-  // header-only and the attestation the message exists to carry was silently dropped.
-  // Only flags proven valueless at every call site belong here - the rest keep today's shape.
-  const valueless = new Set([
-    'force',
-    'kill',
-    'await',
-    'json',
-    'cancel',
-    'clear-queue',
-    'all',
-    'global',
-    'stream-events',
-  ])
 
   let i = 0
   while (i < args.length) {
@@ -41,11 +51,11 @@ const parseArgs = (argv = []) => {
     if (item.startsWith('--')) {
       const key = item.slice(2)
       if (key.includes('=')) {
-        const [k, v] = key.split('=')
-        flags[k] = v
+        const eq = key.indexOf('=')
+        flags[key.slice(0, eq)] = key.slice(eq + 1)
         i += 1
       } else if (
-        !valueless.has(key) &&
+        !VALUELESS_LONG.has(key) &&
         i + 1 < args.length &&
         !args[i + 1].startsWith('-')
       ) {
@@ -55,15 +65,35 @@ const parseArgs = (argv = []) => {
         flags[key] = true
         i += 1
       }
-    } else if (item.startsWith('-')) {
-      flags[item.slice(1)] = true
-      i += 1
+    } else if (item.startsWith('-') && item.length > 1) {
+      const short = item.slice(1)
+      if (short.includes('=')) {
+        const eq = short.indexOf('=')
+        flags[short.slice(0, eq)] = short.slice(eq + 1)
+        i += 1
+      } else if (SHORT_VALUE_FLAGS.has(short[0])) {
+        const key = short[0]
+        if (short.length > 1) {
+          flags[key] = short.slice(1)
+          i += 1
+        } else if (i + 1 < args.length && !args[i + 1].startsWith('-')) {
+          flags[key] = args[i + 1]
+          i += 2
+        } else {
+          flags[key] = true
+          i += 1
+        }
+      } else {
+        for (const ch of short) flags[ch] = true
+        i += 1
+      }
     } else {
       positionals.push(item)
       i += 1
     }
   }
 
+  const command = positionals.shift() || 'help'
   return { command, positionals, flags }
 }
 

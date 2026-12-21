@@ -31,7 +31,7 @@ describe('agentSession (persistent Pi launcher)', () => {
       contextName: 'Email: sullux@gmail.com',
     })
     assert.equal(missing.ok, false)
-    assert.ok(missing.error.includes('page context create'))
+    assert.ok(missing.error.includes('page agents.Alpha.contexts add'))
   })
 
   it('builds persistent pi args loading auto-compact before control-bridge and omits PI_AUTO_EXIT', () => {

@@ -1,21 +1,19 @@
-# Next Steps: Remaining Channel Bridges & CLI Polish
+# Next Steps: Remaining Channel Bridges & TUI Console
 
 ## Current Baseline
 
 `page` core is a decoupled, general-purpose runtime and control plane for persistent Pi agents:
 
-- **Runtime & Control Plane**: Named contexts (`page context`), Unix-socket FIFO control (`steer` / `follow` / `interrupt` / `inspect` / `last`), YAML template cascade (`page set` / `page settings ls`), multi-root `AGENTS.md` walk (`context-roots.ts`), and mid-run `turn_end` compaction (`auto-compact.ts`).
-- **Unified Event Bus (`skills/events`)**: Profile-scoped `@sullux/event-engine-daemon` + `@sullux/event-engine-api-plugin` (UDS + HTTP/SSE) hosting `@sullux/event-engine-schedules-plugin`, `@sullux/event-engine-communications-plugin`, and optional `@sullux/event-engine-email-plugin`, plus durable SSE `hooks`/`router` and `events msg` inter-agent messaging over `coms.interaction.emitted`.
-- **Event-Sourced Skill Packs (`skills/`, `page skills`)**:
-  - `skills/timer`: Wired onto `@sullux/event-engine-schedules-plugin` and the profile `events` daemon (`--event`, `--follow`, `--cmd`, plus `--standalone` local SQLite).
-  - `skills/email`: Hosted on the profile `events` daemon via `@sullux/event-engine-communications-plugin` (`coms_*` + FTS5 + `coms_drafts`), `@sullux/event-engine-email-plugin` (`email_messages`, `email_sync_state`), `<profile>/.page/email/config.yaml`, and the `skills/email` triage/allowlist plugin (`email.triage.needed`, `email.allowed`, `email.quarantined`).
-  - `skills/memory` & `pi/extensions/memory-bridge.ts`: Snippet-first FTS5 retrieval, blended scoring, temporal navigation, live-window exclusion, implicit episode capture, compaction distillation, and best-effort `memory.*` bus telemetry.
-  - `skills/coordinate`: Standalone GitHub collaboration loop (`coord` + `gh-loop`).
+- **Consistent Noun-Verb CLI & Slug Engine**: Standardized `page <noun-path> <verb>` grammar (`profiles`, `templates`, `agents`, `agents.<slug>`, `agents.<slug>.contexts.<ctx>`, `skills`, `agents.<slug>.skills`), lowercase slug normalization with collision checks, inline YAML `set`/`unset`, and universal `--json` / NDJSON output.
+- **Detached Background Runtime & Control Plane**: Detached `--mode rpc` supervisor by default (`--interactive` / `-i` for TTY), named contexts, Unix-socket FIFO control (`steer` / `follow` / `interrupt` / `status` / `last`) with cross-`cwd` live context switching and `--stream-events`, YAML template cascade, multi-root `AGENTS.md` walk (`context-roots.ts`), and mid-run `turn_end` compaction (`auto-compact.ts`).
+- **Session `.jsonl` Observability**: `turns`, `read`, `search`, Unix-style `tail [-f]`, and standalone `page format` stdin filter.
+- **Unified Event Bus (`skills/events`)**: Profile-scoped `@sullux/event-engine-daemon` + `@sullux/event-engine-api-plugin` (UDS + HTTP/SSE) hosting `@sullux/event-engine-schedules-plugin`, `@sullux/event-engine-communications-plugin`, and `@sullux/event-engine-email-plugin`, plus durable SSE `hooks`/`router` and `events msg` inter-agent messaging over `coms.interaction.emitted`.
+- **Event-Sourced Skill Packs (`skills/`)**: `coordinate`, `timer`, `email`, `memory` (+ `memory-bridge.ts`), and `events`.
 
 ---
 
 ## Up Next
 
-- **Additional Transport Bridges**: WhatsApp, Slack, and webhook adapters onto `@sullux/event-engine-communications-plugin` (`coms.channel`, `coms.conversation`, `coms.interaction.emitted`, `coms.draft.*`).
-- **`page tail`**: Live session output tailing CLI command.
-- **Coordinate Split (Future)**: Optional separation of `gh-coordinate` from generic bus-based `coordinate`.
+- **Telegram Mobile Control Plane (`skills/telegram`)**: Wire `@sullux/event-engine-telegram-plugin` + `@sullux/event-engine-files-plugin` once published from `coms` (`(bot, topic) <-> (agent, context)` lazy forum topics, inline buttons, media/voice, `dispatched` typing heartbeat).
+- **Multi-Agent `@sullux/tui` Dashboard**: Reactive terminal console built on top of `page ... --json`, `tail -f --json`, `follow|steer|interrupt`, and `events ... --json` + SSE.
+- **Additional Transport Bridges**: WhatsApp, Slack, and webhook adapters onto `@sullux/event-engine-communications-plugin`.

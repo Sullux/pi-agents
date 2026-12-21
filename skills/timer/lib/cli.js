@@ -79,8 +79,15 @@ const resolveTimerDbPath = ({
   return path.join(homeDir, '.config', 'page', 'timers.db')
 }
 
+const toSlug = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
 const buildFollowCmd = ({ agent, context, msg, pageBin = 'page' }) => {
-  const parts = [pageBin, 'follow', shellQuote(agent)]
+  const parts = [pageBin, `agents.${toSlug(agent) || agent}`, 'follow']
   if (context) parts.push('--context', shellQuote(context))
   parts.push(shellQuote(msg))
   return parts.join(' ')

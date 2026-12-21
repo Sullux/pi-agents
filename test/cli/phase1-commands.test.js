@@ -6,20 +6,46 @@ const path = require('node:path')
 const { Cli } = require('../../src/cli')
 const { parseArgs } = require('../../src/cli/parseArgs')
 
-describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, start, loop)', () => {
-  it('parseArgs treats --await, --json, --cancel, and --clear-queue as valueless', () => {
-    const p1 = parseArgs(['steer', 'Alpha', '--await', '--json', 'fix bug'])
-    assert.equal(p1.command, 'steer')
+describe('Phase 1 CLI commands (parseArgs, contexts, follow/steer/interrupt, start)', () => {
+  it('parseArgs treats boolean flags as valueless and short value flags (-p, -n) properly', () => {
+    const p1 = parseArgs([
+      'agents.alpha',
+      'steer',
+      '--await',
+      '--json',
+      'fix bug',
+    ])
+    assert.equal(p1.command, 'agents.alpha')
     assert.equal(p1.flags.await, true)
     assert.equal(p1.flags.json, true)
-    assert.deepEqual(p1.positionals, ['Alpha', 'fix bug'])
+    assert.deepEqual(p1.positionals, ['steer', 'fix bug'])
 
-    const p2 = parseArgs(['interrupt', 'Alpha', '--clear-queue', 'stop now'])
+    const p2 = parseArgs([
+      'agents.alpha',
+      'interrupt',
+      '--clear-queue',
+      'stop now',
+    ])
     assert.equal(p2.flags['clear-queue'], true)
-    assert.deepEqual(p2.positionals, ['Alpha', 'stop now'])
+    assert.deepEqual(p2.positionals, ['interrupt', 'stop now'])
+
+    const p3 = parseArgs([
+      '-p',
+      'work',
+      'agents.alpha',
+      'tail',
+      '-n',
+      '25',
+      '-f',
+    ])
+    assert.equal(p3.flags.p, 'work')
+    assert.equal(p3.flags.n, '25')
+    assert.equal(p3.flags.f, true)
+    assert.equal(p3.command, 'agents.alpha')
+    assert.deepEqual(p3.positionals, ['tail'])
   })
 
-  it('handles context list, create, use, and rename', async () => {
+  it('handles agents.<slug>.contexts list, add, use, set (rename), and remove', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-cli-ctx-'))
     const out = []
     const err = []
@@ -27,8 +53,7 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
       configLoader: {
         agentsRoot: root,
         profile: {},
-        project: {},
-        agent: {},
+        agent: { resolveId: () => 'alpha' },
         getSystemConfig: () => ({}),
       },
       controlClientFactory: () => ({
@@ -42,9 +67,8 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
 
     assert.equal(
       await cli.run([
-        'context',
-        'create',
-        'Alpha',
+        'agents.alpha.contexts',
+        'add',
         'GitHub: Sullux/pitcairn-portal',
         '--cwd',
         root,
@@ -53,9 +77,8 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
     )
     assert.equal(
       await cli.run([
-        'context',
-        'create',
-        'Alpha',
+        'agents.alpha.contexts',
+        'add',
         'Email: sullux@gmail.com',
         '--cwd',
         root,
@@ -63,26 +86,24 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
       0,
     )
     assert.equal(
-      await cli.run(['context', 'use', 'Alpha', 'Email: sullux@gmail.com']),
+      await cli.run(['agents.alpha.contexts.email-sullux-gmail-com', 'use']),
       0,
     )
     assert.equal(
       await cli.run([
-        'context',
-        'rename',
-        'Alpha',
-        'Email: sullux@gmail.com',
-        'Email: work',
+        'agents.alpha.contexts.email-sullux-gmail-com',
+        'set',
+        'title: Email work',
       ]),
       0,
     )
     out.length = 0
-    assert.equal(await cli.run(['context', 'list', 'Alpha']), 0)
-    assert.ok(out[0].includes('* Email: work'))
+    assert.equal(await cli.run(['agents.alpha.contexts', 'list']), 0)
+    assert.ok(out[0].includes('* email-work (Email work)'))
     assert.deepEqual(err, [])
   })
 
-  it('routes steer, follow, and interrupt with --await, --context, --cancel, and --json', async () => {
+  it('routes follow, steer, and interrupt with --await, --context, --cancel, and --json', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-cli-ctrl-'))
     const sent = []
     const out = []
@@ -92,8 +113,7 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
       configLoader: {
         agentsRoot: root,
         profile: {},
-        project: {},
-        agent: {},
+        agent: { resolveId: () => 'alpha' },
         getSystemConfig: () => ({}),
       },
       controlClientFactory: () => ({
@@ -123,25 +143,24 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
     })
 
     await cli.run([
-      'context',
-      'create',
-      'Alpha',
+      'agents.alpha.contexts',
+      'add',
       'GitHub: Sullux/pi-agents',
       '--cwd',
       root,
     ])
     const contexts = JSON.parse(
-      fs.readFileSync(path.join(root, 'Alpha', 'contexts.json'), 'utf8'),
+      fs.readFileSync(path.join(root, 'alpha', 'contexts.json'), 'utf8'),
     )
-    const ctxResFile = contexts.contexts['GitHub: Sullux/pi-agents'].sessionFile
+    const ctxResFile = contexts.contexts['github-sullux-pi-agents'].sessionFile
 
     out.length = 0
     assert.equal(
       await cli.run([
+        'agents.alpha',
         'follow',
-        'Alpha',
         '--context',
-        'GitHub: Sullux/pi-agents',
+        'github-sullux-pi-agents',
         '--await',
         'do work',
       ]),
@@ -150,12 +169,15 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
     assert.equal(out[0], 'response:follow:do work')
 
     out.length = 0
-    assert.equal(await cli.run(['steer', 'Alpha', '--json', 'redirect now']), 0)
+    assert.equal(
+      await cli.run(['agents.alpha', 'steer', '--json', 'redirect now']),
+      0,
+    )
     assert.equal(JSON.parse(out[0]).ok, true)
 
     out.length = 0
     assert.equal(
-      await cli.run(['interrupt', 'Alpha', '--cancel', 'emergency']),
+      await cli.run(['agents.alpha', 'interrupt', '--cancel', 'emergency']),
       0,
     )
     const intReq = sent.find((r) => r.op === 'interrupt')
@@ -165,15 +187,16 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
     assert.deepEqual(err, [])
   })
 
-  it('starts an agent without a project argument', async () => {
+  it('starts an agent detached by default and supports --interactive', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-cli-start-'))
-    let startedOpts = null
+    const calls = []
 
     const cli = Cli({
       configLoader: {
         agentsRoot: root,
         profile: {},
         agent: {
+          resolveId: () => 'alpha',
           load: () => ({ model: 'qw/qwen4-max', thinking: 'medium', env: {} }),
           save: () => {},
         },
@@ -184,15 +207,19 @@ describe('Phase 1 CLI commands (parseArgs, context, steer/follow/interrupt, star
         resolveInstanceEnv: () => ({}),
       },
       startImpl: async (opts) => {
-        startedOpts = opts
-        return { code: 0 }
+        calls.push(opts)
+        return { code: 0, pid: 999, detached: !opts.interactive }
       },
       stdout: () => {},
       stderr: () => {},
     })
 
-    assert.equal(await cli.run(['start', 'Alpha']), 0)
-    assert.equal(startedOpts.agent, 'Alpha')
-    assert.equal(startedOpts.context.name, 'Workspace: default')
+    assert.equal(await cli.run(['agents.alpha', 'start']), 0)
+    assert.equal(calls[0].agent, 'alpha')
+    assert.equal(calls[0].interactive, false)
+    assert.equal(calls[0].context.slug, 'workspace-default')
+
+    assert.equal(await cli.run(['agents.alpha', 'start', '-i']), 0)
+    assert.equal(calls[1].interactive, true)
   })
 })

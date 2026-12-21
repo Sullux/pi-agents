@@ -1,11 +1,14 @@
 const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
 const { ensureTargetContext } = require('../bridge/ensureContext')
+const { toSlug } = require('../slug')
 
 const handleControlCommand = async ({
-  command,
-  positionals,
+  agentRef,
+  verb,
+  args,
   flags,
+  loader,
   contextManager,
   agentsRoot,
   clientFactory = ControlClient,
@@ -13,34 +16,35 @@ const handleControlCommand = async ({
   stdout,
   stderr,
 }) => {
-  const [agent, ...rest] = positionals
-  const message = rest.join(' ')
+  const agentId = loader?.agent?.resolveId
+    ? loader.agent.resolveId(agentRef)
+    : agentRef
+  const slug = toSlug(agentId)
+  const message = args.join(' ')
 
-  if (!agent || (command !== 'interrupt' && !message.trim())) {
+  if (!agentId || (verb !== 'interrupt' && !message.trim())) {
     const sig =
-      command === 'interrupt'
-        ? `page interrupt <agent> ["<message>"] [--cancel|--clear-queue] [--await] [--context "<name>"] [--json]`
-        : `page ${command} <agent> "<message>" [--await] [--context "<name>"] [--stream-events] [--json]`
+      verb === 'interrupt'
+        ? `page agents.${slug} interrupt ["<message>"] [--cancel|--clear-queue] [--await] [--context <ctx>] [--json]`
+        : `page agents.${slug} ${verb} "<message>" [--await] [--context <ctx>] [--stream-events] [--json]`
     stderr(`Usage: ${sig}`)
     return 1
   }
 
-  const socketPath = resolveControlSocketPath({ agentsRoot, agent })
+  const socketPath = resolveControlSocketPath({ agentsRoot, agent: agentId })
   const client = clientFactory({ socketPath })
 
   let targetContext = null
   if (flags.context) {
-    const target = contextManager.get(agent, flags.context)
+    const target = contextManager.get(agentId, flags.context)
     if (!target) {
-      stderr(
-        `Error: Context '${flags.context}' not found for agent '${agent}'.`,
-      )
+      stderr(`Error: Context '${flags.context}' not found for agent '${slug}'.`)
       return 1
     }
-    if (command === 'follow') {
+    if (verb === 'follow') {
       targetContext = {
         sessionFile: target.sessionFile,
-        sessionName: target.name,
+        sessionName: target.name || target.title,
         cwd: target.cwd,
       }
     } else {
@@ -55,11 +59,11 @@ const handleControlCommand = async ({
 
   const shouldAwait = Boolean(flags.await)
   const payload = {
-    op: command,
+    op: verb,
     message,
     await: shouldAwait,
     ...(targetContext ? { targetContext } : {}),
-    ...(command === 'interrupt'
+    ...(verb === 'interrupt'
       ? { cancel: Boolean(flags.cancel || flags['clear-queue']) }
       : {}),
   }
@@ -96,96 +100,40 @@ const handleControlCommand = async ({
     return 0
   }
 
-  if (command === 'interrupt') {
+  if (verb === 'interrupt') {
     const cleared = res.cancelledCount
       ? ` (cleared ${res.cancelledCount} queued)`
       : ''
     stdout(
       res.abortedActive
-        ? `Interrupted '${agent}'${cleared}`
-        : `Sent interrupt to '${agent}'${cleared}`,
+        ? `Interrupted '${slug}'${cleared}`
+        : `Sent interrupt to '${slug}'${cleared}`,
     )
     return 0
   }
 
   if (res.queued) {
-    stdout(`Queued ${command} #${res.position} on '${agent}'`)
+    stdout(`Queued ${verb} #${res.position} on '${slug}'`)
   } else {
-    stdout(`Delivered ${command} to '${agent}' (${res.delivered || 'ok'})`)
+    stdout(`Delivered ${verb} to '${slug}' (${res.delivered || 'ok'})`)
   }
-  return 0
-}
-
-const handleInspectCommand = async ({
-  positionals,
-  flags,
-  agentsRoot,
-  clientFactory = ControlClient,
-  stdout,
-  stderr,
-}) => {
-  const [agent] = positionals
-  if (!agent) {
-    stderr('Usage: page inspect <agent> [--json]')
-    return 1
-  }
-  const socketPath = resolveControlSocketPath({ agentsRoot, agent })
-  const client = clientFactory({ socketPath })
-  let res
-  try {
-    res = await client.request({ op: 'status' })
-  } catch (err) {
-    stderr(`Error: ${err.message}`)
-    return 1
-  }
-  if (!res?.ok) {
-    stderr(`Error: ${res?.error || 'Failed to inspect agent.'}`)
-    return 1
-  }
-  if (flags.json) {
-    stdout(JSON.stringify(res, null, 2))
-    return 0
-  }
-  const lines = [
-    `Agent: ${res.agent || agent}`,
-    `Home: ${res.home || '(unset)'}`,
-    `Context: ${res.sessionName || '(unnamed)'}`,
-    `Session ID: ${res.sessionId || '(unknown)'}`,
-    `CWD: ${res.cwd || '(unknown)'}`,
-    `Busy: ${res.busy ? 'yes' : 'no'}${res.activeOp ? ` (${res.activeOp})` : ''}`,
-    `Queue Depth: ${res.queueDepth ?? 0}`,
-  ]
-  if (Array.isArray(res.queue) && res.queue.length) {
-    for (const q of res.queue) {
-      lines.push(`  #${q.position} [${q.op}] ${q.preview}`)
-    }
-  }
-  if (res.lastResult) {
-    lines.push(
-      `Last Turn: ok=${res.lastResult.ok} aborted=${res.lastResult.aborted} tools=${res.lastResult.hadToolUse} edit=${res.lastResult.hadEdit}`,
-    )
-    if (res.lastResult.assistantText) {
-      lines.push(`Last Response:\n${res.lastResult.assistantText}`)
-    }
-  }
-  stdout(lines.join('\n'))
   return 0
 }
 
 const handleLastCommand = async ({
-  positionals,
+  agentRef,
   flags,
+  loader,
   agentsRoot,
   clientFactory = ControlClient,
   stdout,
   stderr,
 }) => {
-  const [agent] = positionals
-  if (!agent) {
-    stderr('Usage: page last <agent> [--json]')
-    return 1
-  }
-  const socketPath = resolveControlSocketPath({ agentsRoot, agent })
+  const agentId = loader?.agent?.resolveId
+    ? loader.agent.resolveId(agentRef)
+    : agentRef
+  const slug = toSlug(agentId)
+  const socketPath = resolveControlSocketPath({ agentsRoot, agent: agentId })
   const client = clientFactory({ socketPath })
   let res
   try {
@@ -203,7 +151,7 @@ const handleLastCommand = async ({
     return 0
   }
   if (!res.lastResult) {
-    stdout(`No settled turns recorded yet for '${agent}'.`)
+    stdout(`No settled turns recorded yet for '${slug}'.`)
     return 0
   }
   stdout(res.lastResult.assistantText || '(empty response)')
@@ -212,6 +160,5 @@ const handleLastCommand = async ({
 
 module.exports = {
   handleControlCommand,
-  handleInspectCommand,
   handleLastCommand,
 }

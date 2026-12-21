@@ -6,8 +6,8 @@ const path = require('node:path')
 const { Cli } = require('../../src/cli')
 const { ConfigLoader } = require('../../src/config')
 
-describe('Phase 2 CLI commands (set, settings ls, agents add --template, start, inspect, last)', () => {
-  it('supports page set and page settings ls [-a] with CLI override reflection', async () => {
+describe('Phase 2 CLI commands (agents.<slug> set/get/unset, start, status, last)', () => {
+  it('supports inline YAML set, unset, and agents.<slug> get --lineage with CLI overrides', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-cli-p2-'))
     const homeDir = path.join(tmp, 'home')
     const loader = ConfigLoader({ homeDir })
@@ -24,7 +24,7 @@ describe('Phase 2 CLI commands (set, settings ls, agents add --template, start, 
       await cli.run([
         'agents',
         'add',
-        'Alpha',
+        'Alpha PM',
         '--template',
         'gh-collaborator',
         '--thinking',
@@ -33,28 +33,48 @@ describe('Phase 2 CLI commands (set, settings ls, agents add --template, start, 
       0,
     )
     assert.equal(
-      await cli.run(['set', 'Alpha', 'compaction.thresholdTokens', '200000']),
+      await cli.run([
+        'agents.alpha-pm',
+        'set',
+        '{ compaction: { thresholdTokens: 200000 } }',
+      ]),
       0,
     )
 
     out.length = 0
     assert.equal(
-      await cli.run(['settings', 'ls', 'Alpha', '--thinking', 'high']),
+      await cli.run(['agents.alpha-pm', 'get', '--thinking', 'high']),
       0,
     )
-    assert.ok(out[0].includes('template: gh-collaborator'))
-    assert.ok(out[0].includes('thinking: high'))
-    assert.ok(out[0].includes('compaction.thresholdTokens: 200000'))
-    assert.ok(out[0].includes('skills: coordinate'))
+    assert.ok(out[0].includes('Agent: alpha-pm (Alpha PM)'))
+    assert.ok(out[0].includes('Template: gh-collaborator'))
+    assert.ok(out[0].includes('Thinking: high'))
+    assert.ok(out[0].includes('thresholdTokens=200000'))
+    assert.ok(out[0].includes('Skills (config): coordinate'))
 
     out.length = 0
     assert.equal(
-      await cli.run(['settings', 'ls', 'Alpha', '-a', '--thinking', 'high']),
+      await cli.run([
+        'agents.alpha-pm',
+        'get',
+        '--lineage',
+        '--thinking',
+        'high',
+      ]),
       0,
     )
     assert.ok(out[0].includes('Lineage (outer -> inner):'))
     assert.ok(out[0].includes('[template:gh-collaborator]'))
     assert.ok(out[0].includes('[cli] (override) high'))
+
+    assert.equal(
+      await cli.run(['agents.alpha-pm', 'unset', 'compaction.thresholdTokens']),
+      0,
+    )
+    out.length = 0
+    assert.equal(await cli.run(['agents.alpha-pm', 'get', '--json']), 0)
+    const parsed = JSON.parse(out[0])
+    assert.equal(parsed.resolved.compaction.thresholdTokens, 225000)
     assert.deepEqual(err, [])
   })
 
@@ -69,16 +89,21 @@ describe('Phase 2 CLI commands (set, settings ls, agents add --template, start, 
       configLoader: loader,
       startImpl: async (opts) => {
         captured = opts
-        return { code: 0 }
+        return { code: 0, pid: 42 }
       },
       stdout: (m) => out.push(m),
       stderr: () => {},
     })
 
     await cli.run(['agents', 'add', 'Alpha', '--template', 'gh-collaborator'])
-    const code = await cli.run(['start', 'Alpha', '--compact-tokens', '190000'])
+    const code = await cli.run([
+      'agents.alpha',
+      'start',
+      '--compact-tokens',
+      '190000',
+    ])
     assert.equal(code, 0)
-    assert.equal(captured.home, path.join(loader.agentsRoot, 'Alpha'))
+    assert.equal(captured.home, path.join(loader.agentsRoot, 'alpha'))
     assert.equal(captured.context.cwd, captured.home)
     assert.equal(captured.compactTokens, '190000')
     assert.ok(captured.skills.some((s) => s.endsWith('coordinate')))
@@ -87,25 +112,36 @@ describe('Phase 2 CLI commands (set, settings ls, agents add --template, start, 
     assert.ok(captured.compaction.preserve.length > 0)
   })
 
-  it('handles page inspect and page last against control bridge status', async () => {
+  it('handles agents.<slug> status and agents.<slug> last against control bridge', async () => {
     const out = []
     const err = []
     const cli = Cli({
       configLoader: {
         agentsRoot: '/tmp/agents',
         profile: {},
-        project: {},
-        agent: {},
+        agent: { resolveId: () => 'alpha' },
         getSystemConfig: () => ({}),
+      },
+      sessionTracker: {
+        listSessions: () => [
+          {
+            agent: 'alpha',
+            project: 'workspace-default',
+            pid: 777,
+            status: 'running',
+            startedAt: Date.now() - 1000,
+            runtime: { commit: 'abc123' },
+          },
+        ],
       },
       controlClientFactory: () => ({
         request: async () => ({
           ok: true,
-          agent: 'Alpha',
-          home: '/tmp/agents/Alpha',
+          agent: 'alpha',
+          home: '/tmp/agents/alpha',
           sessionName: 'Workspace: default',
           sessionId: 'sess-1',
-          cwd: '/tmp/agents/Alpha',
+          cwd: '/tmp/agents/alpha',
           busy: false,
           queueDepth: 1,
           queue: [{ position: 1, op: 'follow', preview: 'next tick' }],
@@ -122,12 +158,12 @@ describe('Phase 2 CLI commands (set, settings ls, agents add --template, start, 
       stderr: (m) => err.push(m),
     })
 
-    assert.equal(await cli.run(['inspect', 'Alpha']), 0)
+    assert.equal(await cli.run(['agents.alpha', 'status']), 0)
     assert.ok(out[0].includes('Queue Depth: 1'))
-    assert.ok(out[0].includes('completed step'))
+    assert.ok(out[0].includes('PID: 777'))
 
     out.length = 0
-    assert.equal(await cli.run(['last', 'Alpha']), 0)
+    assert.equal(await cli.run(['agents.alpha', 'last']), 0)
     assert.equal(out[0], 'completed step')
     assert.deepEqual(err, [])
   })

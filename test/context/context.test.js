@@ -17,7 +17,11 @@ describe('ContextManager', () => {
       now: () => 1700000000000 + seq,
     })
 
-    assert.deepEqual(mgr.list('Alpha'), { active: null, contexts: [] })
+    assert.deepEqual(mgr.list('Alpha'), {
+      active: null,
+      activeTitle: null,
+      contexts: [],
+    })
 
     const first = mgr.create('Alpha', 'GitHub: Sullux/pitcairn-portal', {
       cwd: '/tmp/alpha/pp',
@@ -41,11 +45,12 @@ describe('ContextManager', () => {
     assert.equal(second.active, false)
 
     const listed = mgr.list('Alpha')
-    assert.equal(listed.active, 'GitHub: Sullux/pitcairn-portal')
+    assert.equal(listed.active, 'github-sullux-pitcairn-portal')
+    assert.equal(listed.activeTitle, 'GitHub: Sullux/pitcairn-portal')
     assert.equal(listed.contexts.length, 2)
   })
 
-  it('rejects duplicate or empty names and supports ensure, use, and rename', () => {
+  it('rejects duplicate, slug-colliding, or empty names and supports ensure, use, and rename', () => {
     const root = makeTmp()
     const mgr = ContextManager({ agentsRoot: root, uuid: () => 'id-1' })
 
@@ -55,18 +60,23 @@ describe('ContextManager', () => {
       cwd: '/tmp/a',
     })
     assert.equal(e1.created, true)
+    assert.equal(e1.context.slug, 'github-sullux-pi-agents')
     const e2 = mgr.ensure('Alpha', 'GitHub: Sullux/pi-agents', {
       cwd: '/tmp/a',
     })
     assert.equal(e2.created, false)
     assert.equal(mgr.create('Alpha', 'GitHub: Sullux/pi-agents').ok, false)
+    const collision = mgr.create('Alpha', 'github.sullux.pi.agents')
+    assert.equal(collision.ok, false)
+    assert.ok(collision.error.includes('conflicts with existing context'))
 
     const renamed = mgr.rename(
       'Alpha',
-      'GitHub: Sullux/pi-agents',
+      'github-sullux-pi-agents',
       'GitHub: Sullux/page',
     )
     assert.equal(renamed.ok, true)
+    assert.equal(mgr.getActive('Alpha').slug, 'github-sullux-page')
     assert.equal(mgr.getActive('Alpha').name, 'GitHub: Sullux/page')
     assert.equal(mgr.use('Alpha', 'missing').ok, false)
   })

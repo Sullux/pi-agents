@@ -25,7 +25,7 @@ const resolveAgentContext = ({
       if (!cwd) {
         return {
           ok: false,
-          error: `Context '${contextName}' not found for agent '${agent}'. Create it with: page context create ${agent} "${contextName}" --cwd <path>`,
+          error: `Context '${contextName}' not found for agent '${agent}'. Create it with: page agents.${agent}.contexts add "${contextName}" --cwd <path>`,
         }
       }
       if (!fs.existsSync(cwd)) {
@@ -184,6 +184,68 @@ const resolveChildEnv = ({
   }
 }
 
+const spawnDetachedSupervisor = ({
+  config,
+  spawnImpl = spawn,
+  entryPath = path.join(__dirname, 'rpcSupervisorEntry.js'),
+}) =>
+  new Promise((resolve, reject) => {
+    const child = spawnImpl(process.execPath, [entryPath], {
+      detached: true,
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    })
+
+    let stderrBuf = ''
+    if (child.stderr) {
+      child.stderr.on('data', (d) => {
+        stderrBuf += d.toString()
+      })
+    }
+
+    let settled = false
+    const finish = (err, result) => {
+      if (settled) return
+      settled = true
+      try {
+        if (child.connected) child.disconnect()
+      } catch {}
+      try {
+        child.unref()
+      } catch {}
+      if (err) reject(err)
+      else resolve(result)
+    }
+
+    child.once('message', (msg) => {
+      if (msg?.ok) {
+        finish(null, {
+          code: 0,
+          detached: true,
+          pid: msg.pid,
+          piPid: msg.piPid,
+          socketPath: msg.socketPath,
+          logPath: msg.logPath,
+        })
+      } else {
+        finish(new Error(msg?.error || 'Failed to start detached agent.'))
+      }
+    })
+
+    child.once('error', (err) => finish(err))
+    child.once('exit', (code) => {
+      if (!settled) {
+        finish(
+          new Error(
+            stderrBuf.trim() ||
+              `Detached agent supervisor exited early (code ${code ?? 1}).`,
+          ),
+        )
+      }
+    })
+
+    child.send(config)
+  })
+
 const startAgentSession = async ({
   agent,
   home,
@@ -201,8 +263,10 @@ const startAgentSession = async ({
   compaction = {},
   contextRoots = [],
   instructions = [],
+  interactive = false,
   sessionTracker,
   spawnImpl = spawn,
+  detachedStarter = spawnDetachedSupervisor,
   fs = defaultFs,
 } = {}) => {
   const socketPath = resolveControlSocketPath({ agentsRoot, agent, env })
@@ -229,8 +293,25 @@ const startAgentSession = async ({
     instructions,
   })
 
+  if (!interactive) {
+    const logPath = path.join(home || path.join(agentsRoot, agent), 'agent.log')
+    return detachedStarter({
+      config: {
+        agent,
+        contextName: context.slug || context.name,
+        cwd: context.cwd,
+        args,
+        childEnv,
+        socketPath,
+        logPath,
+        agentsRoot,
+      },
+      spawnImpl,
+    })
+  }
+
   if (sessionTracker) {
-    sessionTracker.startSession(agent, context.name)
+    sessionTracker.startSession(agent, context.slug || context.name)
   }
 
   try {
@@ -267,5 +348,6 @@ module.exports = {
   resolveAgentContext,
   buildPiArgs,
   resolveChildEnv,
+  spawnDetachedSupervisor,
   startAgentSession,
 }

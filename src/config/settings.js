@@ -1,5 +1,6 @@
 const path = require('node:path')
 const defaultFs = require('node:fs')
+const { toSlug } = require('../slug')
 const {
   expandHome,
   resolveDisplayPath,
@@ -158,12 +159,14 @@ const SettingsResolver = ({
       ? loadTemplateChain({ fs, homeDir, templateRef, searchDirs })
       : []
 
+    const canonicalId =
+      agentLoaded?.id || (agentName ? toSlug(agentName) || agentName : null)
     const resolved = {
-      name: agentName || null,
+      name: agentLoaded?.name || agentName || null,
       template: templateRef || null,
       model: sys.defaultModel,
       thinking: sys.defaultThinking,
-      home: agentName ? path.join(agentsRoot, agentName) : null,
+      home: canonicalId ? path.join(agentsRoot, canonicalId) : null,
       context: null,
       cwd: null,
       skills: [],

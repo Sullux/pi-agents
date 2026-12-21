@@ -17,6 +17,13 @@ const execFileAsync = (cmd, args, options = {}) =>
     )
   })
 
+const toSlug = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
 const createCliDispatch = ({
   agent,
   contextName,
@@ -24,7 +31,12 @@ const createCliDispatch = ({
   execImpl = execFileAsync,
 } = {}) => {
   return async ({ prompt }) => {
-    const args = ['follow', agent, '--await', '--json']
+    const args = [
+      `agents.${toSlug(agent) || agent}`,
+      'follow',
+      '--await',
+      '--json',
+    ]
     if (contextName) {
       args.push('--context', contextName)
     }

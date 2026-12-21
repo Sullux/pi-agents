@@ -195,7 +195,7 @@ describe('Phase 3 Step 2: skills/timer (event-sourced scheduler)', () => {
     assert.equal(created.id, 'w1')
     assert.ok(
       created.cmd.includes(
-        "page follow 'Alpha' --context 'Email: work' 'Check inbox'",
+        "page agents.alpha follow --context 'Email: work' 'Check inbox'",
       ),
     )
     assert.equal(watchers.length, 1)

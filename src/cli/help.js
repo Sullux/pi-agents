@@ -1,0 +1,68 @@
+const printHelp = (sink = console.log) => {
+  sink(`
+Usage: page <noun-path> <verb> [args...] [flags]
+
+Global Flags:
+  -p, --profile <slug>               Target a specific profile (default: active profile)
+      --json                         Emit machine-readable JSON (NDJSON for streaming)
+
+Profiles:
+  profiles list                      List registered profiles (* marks active)
+  profiles add <name> <path>         Register a profile root directory
+  profiles.<slug> get                Show profile metadata and settings
+  profiles.<slug> use                Set active persistent profile
+  profiles.<slug> set <yaml>         Merge settings into profile.yaml
+  profiles.<slug> unset <key...>     Remove profile setting overrides
+  profiles.<slug> remove             Unregister profile
+
+Templates:
+  templates list                     List available templates
+  templates.<slug> get               Inspect template YAML
+
+Agents:
+  agents list [--running]            List registered agents with live runtime state
+  agents add <name> [yaml]           Register an agent (--template, --model, --thinking, --home)
+  agents.<slug> get [--lineage|-a]   Show agent config, contexts, skills, and live status
+  agents.<slug> set <yaml>           Merge YAML overrides into agent config
+  agents.<slug> unset <key...>       Remove agent config overrides
+  agents.<slug> remove [--purge]     Unregister agent (--purge removes agent home)
+  agents.<slug>.env get|set|unset    Inspect or edit agent env variables
+
+Agent Runtime & Control:
+  agents.<slug> start                Start detached background session (--interactive|-i for TTY)
+  agents.<slug> stop [--kill]        Stop an active agent session (SIGTERM / SIGKILL)
+  agents.<slug> status               Live runtime + bridge queue status
+  agents.<slug> follow "<msg>"       Queue sequential turn (--context, --await, --stream-events)
+  agents.<slug> steer "<msg>"        Steer active turn mid-flight (--context, --await)
+  agents.<slug> interrupt ["<msg>"]  Abort active turn (& preempt) (--cancel, --context, --await)
+  agents.<slug> last                 Print last settled assistant response
+
+Contexts & Session Logs (turns/read/search/tail also work directly on agents.<slug>):
+  agents.<slug>.contexts list        List contexts for an agent
+  agents.<slug>.contexts add "<t>"   Create context (--cwd <path>, --use)
+  agents.<slug>.contexts.<ctx> get   Show context metadata and turn/entry counts
+  agents.<slug>.contexts.<ctx> use   Activate and live-switch running agent
+  agents.<slug>.contexts.<ctx> set   Update context metadata (e.g. title, cwd)
+  agents.<slug>.contexts.<ctx> remove [--purge]
+  agents.<slug>.contexts.<ctx> turns [-n <limit>] [--offset <n>] [--from-start]
+  agents.<slug>.contexts.<ctx> read  [--turn <id|idx|range>] [--lines <a..b>]
+  agents.<slug>.contexts.<ctx> search "<query>" [--role <r>] [-n <limit>]
+  agents.<slug>.contexts.<ctx> tail  [-n <count>] [-f|--follow]
+
+Skills:
+  skills list                        List bundled & installed skills (global, profile)
+  skills add <path|--all> [-g]       Symlink local path or all bundled skills
+  skills.<slug> get                  Review skill SKILL.md, scripts, and install scopes
+  skills.<slug> install [-g]         Symlink bundled skill into profile or global (-g)
+  skills.<slug> remove [-g]          Remove installed skill symlink
+  agents.<slug>.skills list|add|remove
+
+Utilities:
+  format                             Format .jsonl / NDJSON records from stdin
+  update                             Self-update @sullux/page via npm
+`)
+}
+
+module.exports = {
+  printHelp,
+}

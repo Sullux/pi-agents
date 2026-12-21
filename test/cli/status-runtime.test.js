@@ -3,8 +3,6 @@ const assert = require('node:assert/strict')
 const { Cli } = require('../../src/cli')
 const { RuntimeIdentity } = require('../../src/runtime-identity')
 
-// #167 box 5: `page status` surfaces runtime identity per agent (the resolved page path and
-// the commit behind it), so the fleet can see WHAT is running, not just that it is running.
 describe('#167 RuntimeIdentity resolver', () => {
   it('resolves the invoked binary to its real path and the checkout commit', () => {
     const identity = RuntimeIdentity({
@@ -33,25 +31,33 @@ describe('#167 RuntimeIdentity resolver', () => {
   })
 })
 
-describe('#167 page status renders runtime identity', () => {
-  const runStatus = async (sessions) => {
+describe('#167 agents.<slug> status & agents list --json render runtime identity', () => {
+  const runAgentStatus = async (sessions) => {
     const output = []
     const cli = Cli({
-      configLoader: { agentsRoot: '/mock/agents' },
+      configLoader: {
+        agentsRoot: '/mock/agents',
+        agent: { resolveId: (r) => r },
+      },
       sessionTracker: { listSessions: () => sessions },
       runtimeIdentity: () => ({
         path: '/checkout/bin/page',
         commit: '400977d0f',
       }),
+      controlClientFactory: () => ({
+        request: async () => {
+          throw new Error('offline')
+        },
+      }),
       stdout: (msg) => output.push(msg),
       stderr: (msg) => output.push(`ERR: ${msg}`),
     })
-    const code = await cli.run(['status'])
+    const code = await cli.run(['agents.bravo', 'status'])
     return { code, text: output.join('\n') }
   }
 
-  it('prints a RUNTIME column per session and the invoking runtime line', async () => {
-    const { code, text } = await runStatus([
+  it('prints Runtime commit for a running session', async () => {
+    const { code, text } = await runAgentStatus([
       {
         agent: 'bravo',
         project: 'pp',
@@ -62,21 +68,20 @@ describe('#167 page status renders runtime identity', () => {
       },
     ])
     assert.equal(code, 0)
-    assert.match(text, /RUNTIME/)
-    assert.match(text, /bravo\s+pp\s+4242\s+running\s+\S+\s+400977d0f/)
-    assert.match(text, /runtime: \/checkout\/bin\/page @ 400977d0f/)
+    assert.match(text, /PID: 4242/)
+    assert.match(text, /Runtime: 400977d0f/)
   })
 
   it('renders "-" for a session that predates runtime recording', async () => {
-    const { text } = await runStatus([
+    const { text } = await runAgentStatus([
       {
-        agent: 'alpha',
+        agent: 'bravo',
         project: 'pi',
         pid: 1,
         status: 'running',
         startedAt: Date.now(),
       },
     ])
-    assert.match(text, /alpha\s+pi\s+1\s+running\s+\S+\s+-/)
+    assert.match(text, /Runtime: -/)
   })
 })
