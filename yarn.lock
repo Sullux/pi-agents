@@ -23,6 +23,15 @@
     "@sullux/event-ontology" "^1.0.1"
     ajv "^8.20.0"
 
+"@sullux/event-engine-communications-plugin@^1.1.1":
+  version "1.1.1"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-communications-plugin/-/event-engine-communications-plugin-1.1.1.tgz#7183eb88c1daeb381ee4ad58b472189fc6079e93"
+  integrity sha512-zanPt75+csFDhPF6EW5i+BGcPBEL4e2ngAxv7SjwhpmO5Pb6zLCZiHju5uZBV2kEGuvVfmrYTm7/Gtb4Fp0qsg==
+  dependencies:
+    "@sullux/event-engine" "^1.0.3"
+    "@sullux/event-ontology" "^1.0.1"
+    ajv "^8.20.0"
+
 "@sullux/event-engine-daemon@^1.0.2", "@sullux/event-engine-daemon@^1.0.4":
   version "1.0.4"
   resolved "https://registry.yarnpkg.com/@sullux/event-engine-daemon/-/event-engine-daemon-1.0.4.tgz#882b290acf55cf71443bb802230a631323624f32"
@@ -46,6 +55,15 @@
     "@sullux/markdown-html" "^2.0.6"
     ajv "^8.20.0"
 
+"@sullux/event-engine-files-plugin@^1.0.1":
+  version "1.0.1"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-files-plugin/-/event-engine-files-plugin-1.0.1.tgz#2848a698846c7fed81cbe10f74809d9af505f750"
+  integrity sha512-v7rTLM+1ph4rfRprYbhv+9wK1ZFQtX2y71rdSbg0T4fpDzh5Luv6doWthc+LQd51A4CgJ2UQZTMlPRyNaSh1Kg==
+  dependencies:
+    "@sullux/event-engine" "^1.0.0"
+    "@sullux/event-ontology" "^1.0.0"
+    ajv "^8.20.0"
+
 "@sullux/event-engine-schedules-plugin@^1.0.2":
   version "1.0.2"
   resolved "https://registry.yarnpkg.com/@sullux/event-engine-schedules-plugin/-/event-engine-schedules-plugin-1.0.2.tgz#2d07ce1801389dcd3b372c5e801c77607e312c11"
@@ -55,15 +73,27 @@
     "@sullux/event-ontology" "^1.0.0"
     ajv "^8.20.0"
 
+"@sullux/event-engine-telegram-plugin@^1.0.0":
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-telegram-plugin/-/event-engine-telegram-plugin-1.0.0.tgz#5981a8340d4988819b5f02e31e0c980c042beac2"
+  integrity sha512-DvyCU9iLC3NOaFhlB9ZzmjU5+SqAbPQmpL0Xbxlub0QCvhU9zpmd6K/kq1ojJZVmE7ms/7TQV3HzAHlevG/pjA==
+  dependencies:
+    "@sullux/event-engine" "^1.0.3"
+    "@sullux/event-engine-communications-plugin" "^1.1.1"
+    "@sullux/event-engine-daemon" "^1.0.2"
+    "@sullux/event-ontology" "^1.0.1"
+    "@sullux/markdown-compiler" "^2.0.5"
+    ajv "^8.20.0"
+
+"@sullux/event-engine@^1.0.0", "@sullux/event-engine@^1.0.4":
+  version "1.0.4"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine/-/event-engine-1.0.4.tgz#a0e2e2c2dfcfe44b2749cedec16c8d408a675973"
+  integrity sha512-I6ZdM4Usk1urTokmwF8rnKR/C1pbkTALVXO73pklrIFxLSBoDPmGVKQWwxrAEJZOcan1OkuqWCvjtKYzmHtFGg==
+
 "@sullux/event-engine@^1.0.3":
   version "1.0.3"
   resolved "https://registry.yarnpkg.com/@sullux/event-engine/-/event-engine-1.0.3.tgz#d8dc42760b5d3c577b5ece7d21ec1b8ae110bc3e"
   integrity sha512-n7hrxb3HS22nt6IDt1C8muwCmTaPPYwF26jAMX5EJ3L7h7J2D104pVuXIM97mWxv8xXj4a5gmsccMzTy3J0jWQ==
-
-"@sullux/event-engine@^1.0.4":
-  version "1.0.4"
-  resolved "https://registry.yarnpkg.com/@sullux/event-engine/-/event-engine-1.0.4.tgz#a0e2e2c2dfcfe44b2749cedec16c8d408a675973"
-  integrity sha512-I6ZdM4Usk1urTokmwF8rnKR/C1pbkTALVXO73pklrIFxLSBoDPmGVKQWwxrAEJZOcan1OkuqWCvjtKYzmHtFGg==
 
 "@sullux/event-ontology@^1.0.0", "@sullux/event-ontology@^1.0.1":
   version "1.0.1"

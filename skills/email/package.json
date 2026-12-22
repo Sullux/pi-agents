@@ -6,7 +6,7 @@
   "dependencies": {
     "@sullux/email-client": "^1.1.1",
     "@sullux/event-engine": "^1.0.4",
-    "@sullux/event-engine-communications-plugin": "^1.1.0",
+    "@sullux/event-engine-communications-plugin": "^1.1.1",
     "@sullux/event-engine-email-plugin": "^1.1.0",
     "yaml": "^2.9.1"
   }

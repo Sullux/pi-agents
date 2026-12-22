@@ -115,6 +115,40 @@ const loadEventsConfig = ({
       ? parseConfigFile(resolvedEmailConfigPath)
       : null)
 
+  const defaultTelegramConfigPath = path.resolve(
+    eventsHome,
+    '..',
+    'telegram',
+    'config.yaml',
+  )
+  const resolvedTelegramConfigPath = fileData.telegramConfigPath
+    ? path.isAbsolute(fileData.telegramConfigPath)
+      ? fileData.telegramConfigPath
+      : path.resolve(eventsHome, fileData.telegramConfigPath)
+    : env.PAGE_TELEGRAM_CONFIG
+      ? path.resolve(env.PAGE_TELEGRAM_CONFIG)
+      : fs.existsSync(defaultTelegramConfigPath)
+        ? defaultTelegramConfigPath
+        : null
+  const rawTelegramConfig =
+    fileData.telegram ||
+    (resolvedTelegramConfigPath && fs.existsSync(resolvedTelegramConfigPath)
+      ? parseConfigFile(resolvedTelegramConfigPath)
+      : null)
+  const telegramConfig = rawTelegramConfig
+    ? {
+        ...rawTelegramConfig,
+        filesDir: rawTelegramConfig.filesDir || path.join(eventsHome, 'files'),
+        bots: (Array.isArray(rawTelegramConfig.bots)
+          ? rawTelegramConfig.bots
+          : []
+        ).map((bot) => ({
+          ...bot,
+          token: bot.token || (bot.tokenEnv ? env[bot.tokenEnv] || '' : ''),
+        })),
+      }
+    : null
+
   return {
     loadedFrom,
     eventsHome,
@@ -132,6 +166,7 @@ const loadEventsConfig = ({
       fileData.heartbeatMs !== undefined ? Number(fileData.heartbeatMs) : 15000,
     schedulesConfig: fileData.schedules || {},
     emailConfig,
+    telegramConfig,
     plugins: Array.isArray(fileData.plugins) ? fileData.plugins : [],
     disableDefaultPlugins: Array.isArray(fileData.disableDefaultPlugins)
       ? fileData.disableDefaultPlugins

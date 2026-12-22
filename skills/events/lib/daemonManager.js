@@ -6,6 +6,10 @@ const apiPlugin = require('@sullux/event-engine-api-plugin')
 const schedulesPlugin = require('@sullux/event-engine-schedules-plugin')
 const communicationsPlugin = require('@sullux/event-engine-communications-plugin')
 const { emailPluginFactory } = require('@sullux/event-engine-email-plugin')
+const filesPlugin = require('@sullux/event-engine-files-plugin')
+const {
+  telegramPluginFactory,
+} = require('@sullux/event-engine-telegram-plugin')
 const { EventsClient, isLocalUdsEndpoint } = require('./client')
 
 const isPidAlive = (pid) => {
@@ -104,6 +108,26 @@ const runDaemonForeground = async ({
       name: '@sullux/event-engine-email-plugin',
       module: emailPluginFactory({ config: emailCfg }),
       config: emailCfg,
+    })
+  }
+
+  if (!disabled.has('files')) {
+    plugins.push({
+      name: filesPlugin.name,
+      module: filesPlugin,
+      config: {},
+    })
+  }
+
+  if (!disabled.has('telegram')) {
+    const tgCfg = {
+      filesDir: path.join(config.eventsHome, 'files'),
+      ...(config.telegramConfig || {}),
+    }
+    plugins.push({
+      name: '@sullux/event-engine-telegram-plugin',
+      module: telegramPluginFactory({ config: tgCfg }),
+      config: tgCfg,
     })
   }
 

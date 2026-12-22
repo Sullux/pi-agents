@@ -1,0 +1,15 @@
+{
+  "name": "@sullux/page-skill-telegram",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Per-agent Telegram bot control plane with lazy Forum Topics, inline buttons, media/voice blobs, and typing indicators backed by @sullux/event-engine-telegram-plugin",
+  "bin": {
+    "telegram": "./scripts/telegram.js"
+  },
+  "dependencies": {
+    "@sullux/event-engine-communications-plugin": "^1.1.1",
+    "@sullux/event-engine-files-plugin": "^1.0.1",
+    "@sullux/event-engine-telegram-plugin": "^1.0.0",
+    "yaml": "^2.9.1"
+  }
+}
