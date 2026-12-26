@@ -55,6 +55,7 @@
     "@sullux/event-engine-files-plugin": "^1.0.1",
     "@sullux/event-engine-schedules-plugin": "^1.0.2",
     "@sullux/event-engine-telegram-plugin": "^1.0.0",
+    "@sullux/tui": "^1.1.0",
     "yaml": "^2.9.1"
   }
 }

@@ -1,0 +1,94 @@
+const { toSlug } = require('../slug')
+
+const createInitialState = ({
+  profile = null,
+  initialAgent = null,
+  initialContext = null,
+  initialPlugin = null,
+} = {}) => ({
+  profile,
+  agents: [],
+  contexts: [],
+  selectedAgentSlug: initialAgent ? toSlug(initialAgent) : null,
+  selectedContextSlug: initialContext ? toSlug(initialContext) : null,
+  selectedPluginIndex: 0,
+  railOpen: true,
+  splitStage: false,
+  activeTab: initialPlugin
+    ? `plugin:${initialPlugin}`
+    : initialAgent
+      ? 'session'
+      : 'overview',
+  lastPluginId: initialPlugin || null,
+  focusedPane: initialAgent ? 'session' : 'agents',
+  mode: 'nav',
+  pendingSeq: null,
+  composerMode: 'follow',
+  stickyScroll: true,
+  stageScrollTick: 0,
+  collapsedBlocks: new Set(),
+  focusedEntryIndex: -1,
+  entries: [],
+  sessionFile: null,
+  logText: '',
+  logFile: null,
+  dispatchedPending: false,
+  toast: null,
+  overlay: null,
+  filterText: '',
+  paletteQuery: '',
+  paletteIndex: 0,
+  formValues: {},
+  formIndex: 0,
+  capabilities: { truecolor: true, kittyGraphics: false },
+})
+
+const computeScope = (state) => {
+  const agent = state.selectedAgentSlug
+    ? state.agents.find((a) => a.slug === state.selectedAgentSlug) || {
+        slug: state.selectedAgentSlug,
+        name: state.selectedAgentSlug,
+      }
+    : null
+  const context =
+    agent && state.selectedContextSlug
+      ? state.contexts.find((c) => c.slug === state.selectedContextSlug) || {
+          slug: state.selectedContextSlug,
+          name: state.selectedContextSlug,
+        }
+      : null
+  const level = context ? 'context' : agent ? 'agent' : 'profile'
+  return {
+    level,
+    profile: state.profile,
+    agent,
+    context,
+  }
+}
+
+const isBlockCollapsed = (state, entryId, blockId, defaultCollapsed = true) => {
+  const key = `${entryId}:${blockId}`
+  if (state.collapsedBlocks.has(`open:${key}`)) return false
+  if (state.collapsedBlocks.has(`closed:${key}`)) return true
+  return defaultCollapsed
+}
+
+const toggleBlockCollapsed = (
+  state,
+  entryId,
+  blockId,
+  defaultCollapsed = true,
+) => {
+  const key = `${entryId}:${blockId}`
+  const currently = isBlockCollapsed(state, entryId, blockId, defaultCollapsed)
+  state.collapsedBlocks.delete(`open:${key}`)
+  state.collapsedBlocks.delete(`closed:${key}`)
+  state.collapsedBlocks.add(currently ? `open:${key}` : `closed:${key}`)
+}
+
+module.exports = {
+  createInitialState,
+  computeScope,
+  isBlockCollapsed,
+  toggleBlockCollapsed,
+}

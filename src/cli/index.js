@@ -34,6 +34,7 @@ const {
   handleAgentSkills,
 } = require('./skills')
 const { handleFormatCommand } = require('./format')
+const { runPageTui } = require('../tui')
 
 const Cli = ({
   configLoader: customLoader,
@@ -65,6 +66,26 @@ const Cli = ({
 
     if (noun.kind === 'standalone' && noun.verb === 'format') {
       return handleFormatCommand({ flags, stdin, stdout })
+    }
+
+    if (noun.kind === 'standalone' && noun.verb === 'tui') {
+      const tuiLoader =
+        customLoader || ConfigLoader({ flags, homeDir, repoRoot })
+      const tuiTracker =
+        customTracker || SessionTracker({ agentsRoot: tuiLoader.agentsRoot })
+      const tuiContextManager =
+        customContextManager ||
+        ContextManager({ agentsRoot: tuiLoader.agentsRoot })
+      return runPageTui({
+        flags,
+        loader: tuiLoader,
+        tracker: tuiTracker,
+        contextManager: tuiContextManager,
+        controlClientFactory,
+        startImpl,
+        homeDir,
+        repoRoot,
+      })
     }
 
     if (noun.kind === 'standalone' && noun.verb === 'update') {
@@ -249,6 +270,21 @@ const Cli = ({
           tailSignal,
           stdout,
           stderr,
+        })
+      }
+      if (verb === 'tui') {
+        const agentId = loader.agent?.resolveId
+          ? loader.agent.resolveId(noun.agent)
+          : noun.agent
+        return runPageTui({
+          flags: { ...flags, agent: agentId },
+          loader,
+          tracker,
+          contextManager,
+          controlClientFactory,
+          startImpl,
+          homeDir,
+          repoRoot,
         })
       }
       return handleAgentEntity({

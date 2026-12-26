@@ -58,6 +58,8 @@ Skills:
   agents.<slug>.skills list|add|remove
 
 Utilities:
+  tui                                Launch interactive terminal control plane
+    [--agent <slug>] [--context <ctx>] [--plugin <id>]
   format                             Format .jsonl / NDJSON records from stdin
   update                             Self-update @sullux/page via npm
 `)

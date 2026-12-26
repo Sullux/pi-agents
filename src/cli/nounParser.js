@@ -1,4 +1,4 @@
-const STANDALONE_VERBS = new Set(['format', 'update', 'help'])
+const STANDALONE_VERBS = new Set(['format', 'update', 'help', 'tui'])
 
 const parseNounPath = (rawToken = '') => {
   const token = String(rawToken || '').trim()

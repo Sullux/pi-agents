@@ -158,12 +158,22 @@ page skills.<slug> get|install|remove [-g] [--force]
 page agents.<slug>.skills list|add|remove [--symlink] [--force]
 ```
 
+### Interactive TUI (`@sullux/tui`)
+
+```bash
+page tui [--agent <slug>] [--context <ctx>] [--plugin <id>]
+page agents.<slug> tui
+```
+
+- **Gmail-style keyboard-first `NAV`/`EDIT` navigation**: `j`/`k` move, `h`/`l`/`Tab` cycle panes, `Space`/`Enter` select or enter `EDIT`, `Esc` returns to `NAV`, `i` writes in Composer, `a` toggles the Workspace rail, `v` toggles split-stage, `g,<x>` sequences with live Which-Key hints, `:`/`Ctrl+P` Action Palette, and `/` (`Ctrl+/` in `EDIT`) Help.
+- **Skill TUI Plugins (`skills/<name>/tui/index.js`)**: Automatically discovered across active skills (configurable via `<profile>/.page/tui/config.yaml`) with adaptive 1-row/3-row badges, Kitty SVG + glyph icons, and scope-aware panels (`events`, `coordinate`, `email`, `telegram`, `timer`).
+
 ---
 
 ## Architecture & Roadmap
 
 - See [ARCHITECTURE.md](./ARCHITECTURE.md) for the configuration cascade, control plane design, and workspace layout.
-- See [NEXT.md](./NEXT.md) for upcoming transport bridges and the `@sullux/tui` console.
+- See [NEXT.md](./NEXT.md) for upcoming transport bridges and ecosystem roadmap.
 
 ## License
 
