@@ -1,6 +1,6 @@
 const defaultFs = require('node:fs')
 const path = require('node:path')
-const { THEME } = require('../theme')
+const { INPUT_CARET, THEME } = require('../theme')
 
 const THINKING_CYCLE = ['(unset)', 'off', 'low', 'medium', 'high']
 
@@ -421,7 +421,7 @@ const ConfigBuiltinPlugin =
                                           type: 'input',
                                           id: 'configFieldInput',
                                           width: 'fill',
-                                          caret: { mode: 'invert' },
+                                          caret: INPUT_CARET,
                                           value: editingText,
                                           placeholder:
                                             f.kind === 'list'

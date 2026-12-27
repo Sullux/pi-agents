@@ -1,4 +1,4 @@
-const { THEME, paneBorderStyle } = require('../theme')
+const { INPUT_CARET, THEME, paneBorderStyle } = require('../theme')
 const { toSlug } = require('../../slug')
 const { renderModelPickerOverlay } = require('./modelPicker')
 
@@ -112,7 +112,7 @@ const renderPaletteOverlay = ({ state, actions = [], redraw, setFocus }) => {
           {
             type: 'input',
             id: 'paletteInput',
-            caret: { mode: 'invert' },
+            caret: INPUT_CARET,
             value: state.paletteQuery,
             placeholder: 'Filter actions...',
             placeholderStyle: { fg: THEME.muted, italic: true },
@@ -233,7 +233,7 @@ const renderCreateAgentOverlay = ({
                 type: 'input',
                 id: 'createAgentNameInput',
                 width: 'fill',
-                caret: { mode: 'invert' },
+                caret: INPUT_CARET,
                 value: ov.name,
                 placeholder: 'e.g. Research Lead',
                 placeholderStyle: { fg: THEME.muted, italic: true },

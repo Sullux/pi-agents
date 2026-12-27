@@ -782,4 +782,183 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('preserves EDIT mode on clicks inside form/mainPane, supports Ctrl+Shift+V paste, shows saved Email accounts without email.db, and toggles { env } via Ctrl+E', async () => {
+    const { loadEmailConfig } = require('../../skills/email/lib/config')
+    const { loadTelegramConfig } = require('../../skills/telegram/lib/config')
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tui-envform-'))
+    const profileRoot = path.join(tmp, 'work')
+    fs.mkdirSync(path.join(profileRoot, '.page', 'agents'), { recursive: true })
+
+    const makeLoader = () => ({
+      profileRoot,
+      agentsRoot: profileRoot,
+      activeProfileName: 'work',
+      activeProfile: { path: profileRoot },
+      profile: {
+        getProfileYamlPath: () =>
+          path.join(profileRoot, '.page', 'profile.yaml'),
+      },
+      agent: { listEntries: () => [] },
+      getTemplateSearchDirs: () => [],
+      resolveAgentSettings: () => ({ resolved: {}, provenance: {} }),
+    })
+
+    const { stdin, stdout } = createMockStreams()
+    const tui = createPageTui({
+      loader: makeLoader(),
+      tracker: { listSessions: () => [] },
+      contextManager: { list: () => ({ active: null, contexts: [] }) },
+      execFileImpl: (_b, _a, _o, cb) => cb(null, ''),
+      readClipboard: () => 'PASTED_SECRET',
+      homeDir: tmp,
+      repoRoot: path.resolve(__dirname, '../..'),
+      stdin,
+      stdout,
+    })
+
+    const collectText = (node, out = []) => {
+      if (!node || typeof node !== 'object') return out
+      if (typeof node.text === 'string') out.push(node.text)
+      if (Array.isArray(node.inner)) {
+        for (const ch of node.inner) collectText(ch, out)
+      }
+      return out
+    }
+
+    try {
+      await tui.start({ poll: false })
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'g')
+      stdin.emit('data', 'm')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'n')
+      await new Promise((r) => setImmediate(r))
+
+      // Verify block caret is configured on Email form input
+      const idInput = tui.app.ctx.elementById('emailForm_id')
+      assert.equal(idInput.caret.mode, 'block')
+      assert.equal(idInput.hasFocus, true)
+
+      // Simulate clicking inside mainPane on an input while in EDIT mode -> must NOT drop to nav/mainPane
+      const mainPane = tui.app.ctx.elementById('mainPane')
+      mainPane.onClick?.(tui.app.ctx, { target: idInput })
+      assert.equal(tui.state.mode, 'edit')
+      assert.equal(tui.app.ctx.focusedId, 'emailForm_id')
+
+      // Test Ctrl+Shift+V paste (Kitty CSI-u \x1b[118;6u) into focused input
+      stdin.emit('data', '\x1b[118;6u')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(
+        tui.app.ctx.elementById('emailForm_id').value,
+        'PASTED_SECRET',
+      )
+
+      // Esc cancels form back to main (NOT left rail)
+      stdin.emit('data', '\x1b')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.state.focusRing, 'main')
+      assert.equal(tui.state.mode, 'nav')
+
+      // Re-open form, enter partial account + toggle IMAP Pass to { env: IMAP_PASSWORD } with Ctrl+E
+      stdin.emit('data', 'n')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'work')
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'alice@example.com')
+      // Tab 6 times: agent -> allowSend -> imapHost -> imapPort -> imapUser -> imapPass
+      for (let i = 0; i < 6; i++) {
+        stdin.emit('data', '\t')
+        await new Promise((r) => setImmediate(r))
+      }
+      assert.equal(tui.app.ctx.focusedId, 'emailForm_imapPass')
+      stdin.emit('data', '\x05') // Ctrl+E toggles env mode
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'IMAP_PASSWORD')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+
+      // Account MUST appear immediately in rendered Email panel even without email.db!
+      const emailPlugin = tui.plugins.find((p) => p.id === 'email')
+      const renderedNow = collectText(
+        emailPlugin.renderMain({
+          width: 80,
+          height: 24,
+          scope: { level: 'profile', profile: 'work' },
+        }),
+      ).join('\n')
+      assert.ok(renderedNow.includes('work (alice@example.com)'))
+
+      // Verify { env: 'IMAP_PASSWORD' } in config.yaml and runtime resolution (plus literal $ecr3t!)
+      const emailYaml = path.join(profileRoot, '.page', 'email', 'config.yaml')
+      const rawYaml = fs.readFileSync(emailYaml, 'utf8')
+      assert.ok(rawYaml.includes('env: IMAP_PASSWORD'))
+      const loadedEmail = loadEmailConfig({
+        configPath: emailYaml,
+        env: { IMAP_PASSWORD: 'resolved-secret-val' },
+      })
+      assert.equal(loadedEmail.accounts[0].imap.password, 'resolved-secret-val')
+
+      // Test Telegram Ctrl+E { env: TELEGRAM_BOT_TOKEN }
+      stdin.emit('data', 'g')
+      stdin.emit('data', 't')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'n')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'alpha-bot')
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', '\x05') // Ctrl+E -> env mode
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'TELEGRAM_BOT_TOKEN')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+
+      const tgYaml = path.join(profileRoot, '.page', 'telegram', 'config.yaml')
+      assert.ok(
+        fs.readFileSync(tgYaml, 'utf8').includes('env: TELEGRAM_BOT_TOKEN'),
+      )
+      const loadedTg = loadTelegramConfig({
+        configPath: tgYaml,
+        env: { TELEGRAM_BOT_TOKEN: '999:RESOLVED_BOT' },
+      })
+      assert.equal(loadedTg.bots[0].token, '999:RESOLVED_BOT')
+    } finally {
+      await tui.stop()
+    }
+
+    // Simulate TUI restart and verify Email account still renders in list
+    const { stdin: stdin2, stdout: stdout2 } = createMockStreams()
+    const tui2 = createPageTui({
+      loader: makeLoader(),
+      tracker: { listSessions: () => [] },
+      contextManager: { list: () => ({ active: null, contexts: [] }) },
+      execFileImpl: (_b, _a, _o, cb) => cb(null, ''),
+      homeDir: tmp,
+      repoRoot: path.resolve(__dirname, '../..'),
+      stdin: stdin2,
+      stdout: stdout2,
+    })
+    try {
+      await tui2.start({ poll: false })
+      const emailPlugin2 = tui2.plugins.find((p) => p.id === 'email')
+      const renderedRestart = collectText(
+        emailPlugin2.renderMain({
+          width: 80,
+          height: 24,
+          scope: { level: 'profile', profile: 'work' },
+        }),
+      ).join('\n')
+      assert.ok(renderedRestart.includes('work (alice@example.com)'))
+    } finally {
+      await tui2.stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

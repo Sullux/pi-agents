@@ -51,37 +51,62 @@ const parseConfigFile = (filePath) => {
   return JSON.parse(raw) || {}
 }
 
-const normalizeAccount = (raw = {}, env = process.env) => {
+const resolveConfigValue = (val, env = process.env) => {
+  if (val && typeof val === 'object' && typeof val.env === 'string') {
+    const varName = val.env.trim().replace(/^\$/, '')
+    return varName && env[varName] !== undefined ? String(env[varName]) : ''
+  }
+  return val === undefined || val === null ? '' : String(val)
+}
+
+const normalizeAccount = (
+  raw = {},
+  env = process.env,
+  { applyGlobalEnv = true } = {},
+) => {
+  const gEnv = applyGlobalEnv ? env : {}
+  const rawEmail = resolveConfigValue(raw.emailAddress || raw.address, env)
+  const rawImapUser = resolveConfigValue(raw.imap?.username, env)
+  const rawSmtpUser = resolveConfigValue(raw.smtp?.username, env)
   const emailAddress =
-    env.COMS_EMAIL_EMAIL_ADDRESS ||
-    env.PAGE_EMAIL_ADDRESS ||
-    raw.emailAddress ||
-    raw.address ||
-    raw.imap?.username ||
+    gEnv.COMS_EMAIL_EMAIL_ADDRESS ||
+    gEnv.PAGE_EMAIL_ADDRESS ||
+    rawEmail ||
+    rawImapUser ||
     'default'
   const id = raw.id || raw.name || emailAddress
   const imap = {
-    host: env.COMS_EMAIL_IMAP_HOST || raw.imap?.host || '',
-    port: Number(env.COMS_EMAIL_IMAP_PORT || raw.imap?.port || 993),
-    username:
-      env.COMS_EMAIL_IMAP_USERNAME || raw.imap?.username || emailAddress,
-    password: env.COMS_EMAIL_IMAP_PASSWORD || raw.imap?.password || '',
+    host: gEnv.COMS_EMAIL_IMAP_HOST || resolveConfigValue(raw.imap?.host, env),
+    port: Number(
+      gEnv.COMS_EMAIL_IMAP_PORT ||
+        resolveConfigValue(raw.imap?.port, env) ||
+        993,
+    ),
+    username: gEnv.COMS_EMAIL_IMAP_USERNAME || rawImapUser || emailAddress,
+    password:
+      gEnv.COMS_EMAIL_IMAP_PASSWORD ||
+      resolveConfigValue(raw.imap?.password, env),
     rejectUnauthorized:
-      env.COMS_EMAIL_IMAP_REJECT_UNAUTHORIZED !== undefined
-        ? env.COMS_EMAIL_IMAP_REJECT_UNAUTHORIZED !== 'false' &&
-          env.COMS_EMAIL_IMAP_REJECT_UNAUTHORIZED !== '0'
+      gEnv.COMS_EMAIL_IMAP_REJECT_UNAUTHORIZED !== undefined
+        ? gEnv.COMS_EMAIL_IMAP_REJECT_UNAUTHORIZED !== 'false' &&
+          gEnv.COMS_EMAIL_IMAP_REJECT_UNAUTHORIZED !== '0'
         : raw.imap?.rejectUnauthorized !== false,
   }
   const smtp = {
-    host: env.COMS_EMAIL_SMTP_HOST || raw.smtp?.host || '',
-    port: Number(env.COMS_EMAIL_SMTP_PORT || raw.smtp?.port || 465),
-    username:
-      env.COMS_EMAIL_SMTP_USERNAME || raw.smtp?.username || emailAddress,
-    password: env.COMS_EMAIL_SMTP_PASSWORD || raw.smtp?.password || '',
+    host: gEnv.COMS_EMAIL_SMTP_HOST || resolveConfigValue(raw.smtp?.host, env),
+    port: Number(
+      gEnv.COMS_EMAIL_SMTP_PORT ||
+        resolveConfigValue(raw.smtp?.port, env) ||
+        465,
+    ),
+    username: gEnv.COMS_EMAIL_SMTP_USERNAME || rawSmtpUser || emailAddress,
+    password:
+      gEnv.COMS_EMAIL_SMTP_PASSWORD ||
+      resolveConfigValue(raw.smtp?.password, env),
     rejectUnauthorized:
-      env.COMS_EMAIL_SMTP_REJECT_UNAUTHORIZED !== undefined
-        ? env.COMS_EMAIL_SMTP_REJECT_UNAUTHORIZED !== 'false' &&
-          env.COMS_EMAIL_SMTP_REJECT_UNAUTHORIZED !== '0'
+      gEnv.COMS_EMAIL_SMTP_REJECT_UNAUTHORIZED !== undefined
+        ? gEnv.COMS_EMAIL_SMTP_REJECT_UNAUTHORIZED !== 'false' &&
+          gEnv.COMS_EMAIL_SMTP_REJECT_UNAUTHORIZED !== '0'
         : raw.smtp?.rejectUnauthorized !== false,
   }
   const folders =
@@ -132,7 +157,7 @@ const loadEmailConfig = ({
       ? fileData.accounts
       : [fileData]
   const accounts = rawAccounts.map((acc, idx) =>
-    idx === 0 ? normalizeAccount(acc, env) : normalizeAccount(acc, {}),
+    normalizeAccount(acc, env, { applyGlobalEnv: idx === 0 }),
   )
 
   return {
@@ -145,6 +170,7 @@ const loadEmailConfig = ({
 }
 
 module.exports = {
+  resolveConfigValue,
   resolveActiveProfileDir,
   resolveDefaultEmailHome,
   loadEmailConfig,

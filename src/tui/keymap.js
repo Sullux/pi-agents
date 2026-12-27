@@ -1,5 +1,6 @@
 const { computeScope } = require('./state')
 const { isPluginRelevant } = require('./plugins')
+const { readClipboardText } = require('./clipboard')
 const { buildScopeItems } = require('./panes/agentsPicker')
 const { THINKING_CHOICES } = require('./panes/overlays')
 const { buildModelPickerOptions } = require('./panes/modelPicker')
@@ -156,7 +157,20 @@ const KeyRouter = ({
   setFocus,
   redraw,
   onScrollStage,
+  readClipboard = readClipboardText,
 } = {}) => {
+  const tryPasteIntoFocusedInput = () => {
+    const c = getCtx?.()
+    const focused = c?.focusedId ? c.elementById(c.focusedId) : null
+    if (focused?.type !== 'input' || typeof focused.onKey !== 'function') {
+      return false
+    }
+    const text = readClipboard?.()
+    if (!text) return false
+    focused.onKey(c, { key: 'paste', text, paste: true })
+    redraw?.()
+    return true
+  }
   const runActionById = async (id, payload) => {
     const action = (getActions?.() || []).find((a) => a.id === id)
     if (!action) return false
@@ -506,6 +520,14 @@ const KeyRouter = ({
     const relevantPlugins = allPlugins.filter((p) => isPluginRelevant(p, scope))
 
     if (state.overlay) {
+      if (
+        (stroke === 'ctrl+shift+v' || stroke === 'ctrl+v') &&
+        tryPasteIntoFocusedInput()
+      ) {
+        ev.preventDefault?.()
+        ev.stopPropagation?.()
+        return
+      }
       if (handleOverlayKey(ev, stroke)) {
         ev.preventDefault?.()
         ev.stopPropagation?.()
@@ -515,6 +537,13 @@ const KeyRouter = ({
 
     // EDIT mode (composer, quick-follow, or plugin inline field input)
     if (state.mode === 'edit' || state.focusRing === 'edit') {
+      if (stroke === 'ctrl+shift+v' || stroke === 'ctrl+v') {
+        if (tryPasteIntoFocusedInput()) {
+          ev.preventDefault?.()
+          ev.stopPropagation?.()
+          return
+        }
+      }
       if (stroke === 'escape') {
         if (state.onCancelEdit) {
           try {

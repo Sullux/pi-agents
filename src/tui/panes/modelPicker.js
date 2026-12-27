@@ -1,4 +1,4 @@
-const { THEME, paneBorderStyle } = require('../theme')
+const { INPUT_CARET, THEME, paneBorderStyle } = require('../theme')
 const { filterModels } = require('../models')
 
 const buildModelPickerOptions = ({
@@ -118,7 +118,7 @@ const renderModelPickerOverlay = ({
                 type: 'input',
                 id: 'modelPickerInput',
                 width: 'fill',
-                caret: { mode: 'invert' },
+                caret: INPUT_CARET,
                 value: ov.query || '',
                 placeholder:
                   'space-separated AND terms (e.g. "radius deep" or "opus 4-8")',

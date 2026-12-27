@@ -1,49 +1,27 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const {
-  loadTelegramConfig,
-  saveTelegramConfig,
-  toSlug,
-} = require('../lib/config')
+const { loadTelegramConfig, saveTelegramConfig } = require('../lib/config')
 const { TelegramStore } = require('../lib/store')
 const {
   bridgeStatus,
   startBridgeBackground,
   stopBridge,
 } = require('../lib/bridgeRunner')
+const {
+  TOPIC_MODES,
+  FORM_FIELDS,
+  createBotForm,
+  buildBotPayload,
+  renderBotForm,
+} = require('./form')
 
 const SVG_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#7aa2f7" d="M14.5 2.5L1.5 7.5l4 1.6 1.5 4.4 2.4-2.3 3.2 2.4z"/></svg>'
 
-const TOPIC_MODES = ['lazy', 'always', 'off']
-
-const FORM_FIELDS = [
-  { key: 'id', label: 'Bot ID', kind: 'text', placeholder: 'e.g. alpha-bot' },
-  { key: 'agent', label: 'Agent', kind: 'cycleAgent' },
-  {
-    key: 'token',
-    label: 'Bot Token',
-    kind: 'password',
-    placeholder: '123456:ABC... (or use Token Env)',
-  },
-  {
-    key: 'tokenEnv',
-    label: 'Token Env',
-    kind: 'text',
-    placeholder: 'optional e.g. TELEGRAM_BOT_TOKEN',
-  },
-  {
-    key: 'allowedUserIds',
-    label: 'Allowed IDs',
-    kind: 'text',
-    placeholder: 'comma-separated Telegram user IDs',
-  },
-  { key: 'topicMode', label: 'Topic Mode', kind: 'cycleTopic' },
-]
-
 module.exports = (host) => {
   const state = {
     bots: [],
+    rawBots: [],
     topics: [],
     bridge: { running: false, pid: null },
     selectedIndex: 0,
@@ -56,19 +34,44 @@ module.exports = (host) => {
       ? path.join(host.profileRoot, '.page', 'telegram', 'config.yaml')
       : loadTelegramConfig().configPath
 
+  const readRawCfg = () => {
+    const cfgPath = getConfigPath()
+    if (!fs.existsSync(cfgPath)) {
+      return {
+        cfgPath,
+        cfg: {
+          bots: [],
+          raw: { bots: [] },
+          bridgePidPath: path.join(path.dirname(cfgPath), 'bridge.pid'),
+          bridgeLogPath: path.join(path.dirname(cfgPath), 'bridge.log'),
+        },
+      }
+    }
+    return {
+      cfgPath,
+      cfg: loadTelegramConfig({ configPath: cfgPath }),
+    }
+  }
+
   const refresh = () => {
     try {
-      const cfgPath = getConfigPath()
-      const cfg = loadTelegramConfig({
-        configPath: fs.existsSync(cfgPath) ? cfgPath : null,
-      })
+      const { cfg } = readRawCfg()
+      state.rawBots = Array.isArray(cfg.raw?.bots) ? cfg.raw.bots : []
+      state.bots = (cfg.bots || []).map((b) => ({ ...b }))
       state.bridge = bridgeStatus({ config: cfg })
+    } catch {
+      state.bots = []
+      state.rawBots = []
+      state.bridge = { running: false, pid: null }
+    }
+
+    try {
       const dbPath = host.profileRoot
         ? path.join(host.profileRoot, '.page', 'events', 'events.db')
         : null
       const store = TelegramStore({ dbPath })
       const synced = store.listBots()
-      state.bots = (cfg.bots || []).map((b) => {
+      state.bots = state.bots.map((b) => {
         const row = synced.find((r) => r.bot_id === b.id)
         return {
           ...b,
@@ -78,9 +81,7 @@ module.exports = (host) => {
       })
       state.topics = store.listTopics()
     } catch {
-      state.bots = []
       state.topics = []
-      state.bridge = { running: false, pid: null }
     }
   }
 
@@ -123,46 +124,24 @@ module.exports = (host) => {
   const saveForm = () => {
     const form = state.form
     if (!form) return
-    const id = toSlug(form.id || '') || String(form.id || '').trim()
-    if (!id) {
-      form.error = 'Bot ID is required.'
+    const res = buildBotPayload(form)
+    if (res.error) {
+      form.error = res.error
       host.redraw()
       return
     }
-    const allowedUserIds = String(form.allowedUserIds || '')
-      .split(',')
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isFinite(n) && n > 0)
-
-    const cfgPath = getConfigPath()
-    const cfg = loadTelegramConfig({
-      configPath: fs.existsSync(cfgPath) ? cfgPath : null,
-    })
+    const { cfgPath, cfg } = readRawCfg()
     const raw = cfg.raw && typeof cfg.raw === 'object' ? { ...cfg.raw } : {}
     const list = Array.isArray(raw.bots) ? [...raw.bots] : []
-
-    const nextBot = {
-      id,
-      agent: form.agent || id,
-      ...(String(form.token || '').trim()
-        ? { token: String(form.token).trim() }
-        : {}),
-      ...(String(form.tokenEnv || '').trim()
-        ? { tokenEnv: String(form.tokenEnv).trim() }
-        : {}),
-      allowedUserIds,
-      topicMode: form.topicMode || 'lazy',
-    }
-
     const idx = form.isNew ? -1 : list.findIndex((b) => b.id === form.origId)
-    if (idx >= 0) list[idx] = nextBot
-    else list.push(nextBot)
+    if (idx >= 0) list[idx] = res.bot
+    else list.push(res.bot)
 
     saveTelegramConfig({ configPath: cfgPath, data: { ...raw, bots: list } })
     state.form = null
     host.exitEditMode?.()
     refresh()
-    host.notify(`Saved Telegram bot '${id}'`, 'ok')
+    host.notify(`Saved Telegram bot '${res.bot.id}'`, 'ok')
   }
 
   const handleFormKey = (stroke) => {
@@ -178,6 +157,12 @@ module.exports = (host) => {
       form.fieldIdx =
         (form.fieldIdx - 1 + FORM_FIELDS.length) % FORM_FIELDS.length
       syncFormFocus()
+      return true
+    }
+    if (stroke === 'ctrl+e' && f.allowEnv) {
+      const st = form[f.key]
+      st.mode = st.mode === 'env' ? 'text' : 'env'
+      form.error = null
       return true
     }
     if (f.kind === 'cycleAgent') {
@@ -212,21 +197,15 @@ module.exports = (host) => {
   }
 
   const openBotForm = (bot = null, scope = null) => {
-    const choices = getAgentChoices()
-    state.form = {
-      isNew: !bot,
-      origId: bot?.id || null,
-      fieldIdx: 0,
-      id: bot?.id || (scope?.agent?.slug ? `${scope.agent.slug}-bot` : ''),
-      agent: bot?.agent || scope?.agent?.slug || choices[0] || 'default',
-      token: bot?.token || '',
-      tokenEnv: bot?.tokenEnv || '',
-      allowedUserIds: Array.isArray(bot?.allowedUserIds)
-        ? bot.allowedUserIds.join(', ')
-        : '',
-      topicMode: bot?.topicMode || 'lazy',
-      error: null,
-    }
+    const rawBot = bot
+      ? state.rawBots.find((b) => b.id === bot.id) || null
+      : null
+    state.form = createBotForm({
+      bot,
+      rawBot,
+      scope,
+      agentChoices: getAgentChoices(),
+    })
     syncFormFocus()
   }
 
@@ -240,10 +219,7 @@ module.exports = (host) => {
       `Remove Telegram bot '${bot.id}' from config.yaml?`,
     )
     if (!ok) return
-    const cfgPath = getConfigPath()
-    const cfg = loadTelegramConfig({
-      configPath: fs.existsSync(cfgPath) ? cfgPath : null,
-    })
+    const { cfgPath, cfg } = readRawCfg()
     const raw = cfg.raw && typeof cfg.raw === 'object' ? { ...cfg.raw } : {}
     const list = (Array.isArray(raw.bots) ? raw.bots : []).filter(
       (b) => b.id !== bot.id,
@@ -319,160 +295,25 @@ module.exports = (host) => {
 
     renderMain: ({ scope }) => {
       const topics = scopedTopics(scope)
-
       if (state.form) {
-        const form = state.form
-        return {
-          type: 'layout',
-          direction: 'vertical',
-          height: 'fill',
-          inner: [
-            {
-              type: 'layout',
-              direction: 'horizontal',
-              height: 1,
-              bg: '#1f2335',
-              inner: [
-                {
-                  type: 'text',
-                  text: ` ${form.isNew ? 'Add Telegram Bot' : `Edit Bot: ${form.origId}`}`,
-                  fg: '#7aa2f7',
-                  bold: true,
-                  width: 'fill',
-                },
-                {
-                  type: 'text',
-                  text: '[Tab/↑/↓:field] [←/→/Space:cycle] [Enter:save] [Esc:cancel] ',
-                  fg: '#565f89',
-                },
-              ],
-            },
-            {
-              type: 'scroll',
-              id: 'tgFormScroll',
-              height: 'fill',
-              inner: [
-                {
-                  type: 'layout',
-                  direction: 'vertical',
-                  padding: [1, 1, 1, 1],
-                  inner: [
-                    ...FORM_FIELDS.map((f, idx) => {
-                      const active = idx === form.fieldIdx
-                      const val = form[f.key]
-                      if (
-                        active &&
-                        (f.kind === 'text' || f.kind === 'password')
-                      ) {
-                        return {
-                          type: 'layout',
-                          direction: 'horizontal',
-                          height: 1,
-                          bg: '#24283b',
-                          inner: [
-                            {
-                              type: 'text',
-                              text: `▸ ${f.label.padEnd(13)} `,
-                              fg: '#9ece6a',
-                              bold: true,
-                            },
-                            {
-                              type: 'input',
-                              id: `tgForm_${f.key}`,
-                              width: 'fill',
-                              caret: { mode: 'invert' },
-                              ...(f.kind === 'password' ? { mask: '*' } : {}),
-                              value: String(val || ''),
-                              placeholder: f.placeholder || '',
-                              placeholderStyle: { fg: '#565f89', italic: true },
-                              fg: '#c0caf5',
-                              bg: '#16161e',
-                              onChange: (_ctx, { value }) => {
-                                form[f.key] = value
-                                form.error = null
-                              },
-                              onSubmit: () => saveForm(),
-                            },
-                          ],
-                        }
-                      }
-                      const display =
-                        f.kind === 'password'
-                          ? val
-                            ? '•'.repeat(Math.min(12, String(val).length))
-                            : '(unset)'
-                          : f.kind === 'cycleAgent' || f.kind === 'cycleTopic'
-                            ? `< ${val || '?'} >`
-                            : String(val || '(unset)')
-                      return {
-                        type: 'layout',
-                        direction: 'horizontal',
-                        height: 1,
-                        bg: active ? '#24283b' : undefined,
-                        onClick: () => {
-                          form.fieldIdx = idx
-                          syncFormFocus()
-                        },
-                        inner: [
-                          {
-                            type: 'text',
-                            text: `${active ? '▸ ' : '  '}${f.label.padEnd(13)} `,
-                            fg: active ? '#7aa2f7' : '#c0caf5',
-                            bold: active,
-                          },
-                          {
-                            type: 'text',
-                            text: display,
-                            fg:
-                              f.kind === 'cycleAgent' || f.kind === 'cycleTopic'
-                                ? '#7dcfff'
-                                : val
-                                  ? '#c0caf5'
-                                  : '#565f89',
-                            width: 'fill',
-                          },
-                        ],
-                      }
-                    }),
-                    { type: 'text', text: '', height: 1 },
-                    {
-                      type: 'layout',
-                      direction: 'horizontal',
-                      height: 1,
-                      inner: [
-                        {
-                          type: 'text',
-                          text: '  [Enter: Save Bot] ',
-                          fg: '#9ece6a',
-                          bold: true,
-                          onClick: () => saveForm(),
-                        },
-                        {
-                          type: 'text',
-                          text: '  [Esc: Cancel]',
-                          fg: '#565f89',
-                          onClick: () => {
-                            state.form = null
-                            host.exitEditMode?.()
-                          },
-                        },
-                        ...(form.error
-                          ? [
-                              {
-                                type: 'text',
-                                text: `   ${form.error}`,
-                                fg: '#f7768e',
-                              },
-                            ]
-                          : []),
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        }
+        return renderBotForm({
+          form: state.form,
+          onSelectField: (idx) => {
+            state.form.fieldIdx = idx
+            syncFormFocus()
+          },
+          onToggleMode: (f) => {
+            const st = state.form[f.key]
+            st.mode = st.mode === 'env' ? 'text' : 'env'
+            state.form.error = null
+            host.redraw()
+          },
+          onSave: saveForm,
+          onCancel: () => {
+            state.form = null
+            host.exitEditMode?.()
+          },
+        })
       }
 
       return {
@@ -576,6 +417,11 @@ module.exports = (host) => {
     },
 
     onKey: (stroke, _ev, scope) => {
+      if (state.form && stroke === 'escape') {
+        state.form = null
+        host.exitEditMode?.()
+        return true
+      }
       if (stroke === 'n') {
         openBotForm(null, scope)
         return true
@@ -652,10 +498,7 @@ module.exports = (host) => {
         keyContext: 'plugin:telegram',
         defaultKey: 's',
         run: async () => {
-          const cfgPath = getConfigPath()
-          const cfg = loadTelegramConfig({
-            configPath: fs.existsSync(cfgPath) ? cfgPath : null,
-          })
+          const { cfg } = readRawCfg()
           const st = bridgeStatus({ config: cfg })
           if (st.running) {
             await stopBridge({ config: cfg })

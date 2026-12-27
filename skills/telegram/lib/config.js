@@ -56,11 +56,20 @@ const resolveDefaultTelegramHome = ({
   return path.join(homeDir, '.page', 'telegram')
 }
 
+const resolveConfigValue = (val, env = process.env) => {
+  if (val && typeof val === 'object' && typeof val.env === 'string') {
+    const varName = val.env.trim().replace(/^\$/, '')
+    return varName && env[varName] !== undefined ? String(env[varName]) : ''
+  }
+  return val === undefined || val === null ? '' : String(val)
+}
+
 const normalizeBotConfig = (raw = {}, defaults = {}, env = process.env) => {
   const id = String(raw.id || '').trim()
   if (!id) return null
   const token =
-    raw.token || (raw.tokenEnv ? String(env[raw.tokenEnv] || '') : '')
+    resolveConfigValue(raw.token, env) ||
+    (raw.tokenEnv ? String(env[raw.tokenEnv] || '') : '')
   const allowedUserIds = (
     Array.isArray(raw.allowedUserIds) ? raw.allowedUserIds : []
   )

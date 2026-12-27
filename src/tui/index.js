@@ -29,6 +29,7 @@ const createPageTui = ({
   tailImpl,
   spawnImpl,
   execFileImpl,
+  readClipboard,
   homeDir = os.homedir(),
   repoRoot = path.resolve(__dirname, '../..'),
   env = process.env,
@@ -283,6 +284,7 @@ const createPageTui = ({
     setFocus,
     redraw,
     onScrollStage: scrollStageBy,
+    ...(readClipboard ? { readClipboard } : {}),
   })
 
   const builtinFactories = [

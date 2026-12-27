@@ -1,6 +1,11 @@
 const { formatEntryModel } = require('../../session/formatter')
 const { isBlockCollapsed, toggleBlockCollapsed } = require('../state')
-const { THEME, paneBorderStyle, mapSpanColor } = require('../theme')
+const {
+  INPUT_CARET,
+  THEME,
+  paneBorderStyle,
+  mapSpanColor,
+} = require('../theme')
 
 const toRichSpans = (spans = []) =>
   spans
@@ -181,7 +186,8 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
         id: 'composerShell',
         height: 'content',
         ...paneBorderStyle(isEditComposer, isEditComposer),
-        onClick: () => {
+        onClick: (_ctx, ev) => {
+          ev?.stopPropagation?.()
           state.focusRing = 'edit'
           state.mode = 'edit'
           setFocus?.('composerInput')
@@ -219,7 +225,7 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
                 type: 'input',
                 id: 'composerInput',
                 order: 12,
-                caret: { mode: 'invert' },
+                caret: INPUT_CARET,
                 multiline: true,
                 wrap: true,
                 height: 'content',

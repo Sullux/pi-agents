@@ -117,7 +117,15 @@ const buildMainStage = ({ state, plugins, cols, rows, setFocus, redraw }) => {
     height: 'fill',
     clip: true,
     ...paneBorderStyle(mainFocused, state.focusRing === 'edit'),
-    onClick: () => {
+    onClick: (_ctx, ev) => {
+      if (ev?.target?.type === 'input') {
+        state.focusRing = 'main'
+        state.mode = 'edit'
+        return
+      }
+      if (state.mode === 'edit' && state.onCancelEdit) {
+        return
+      }
       state.focusRing = 'main'
       state.mode = 'nav'
       setFocus?.('mainPane')

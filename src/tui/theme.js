@@ -77,8 +77,15 @@ const mapSpanColor = (fg) => {
   return table[fg] || fg
 }
 
+const INPUT_CARET = {
+  mode: 'block',
+  bg: THEME.yellow,
+  fg: THEME.bg,
+}
+
 module.exports = {
   THEME,
+  INPUT_CARET,
   detectCapabilities,
   paneBorderStyle,
   mapSpanColor,

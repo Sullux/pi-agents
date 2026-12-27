@@ -2,60 +2,21 @@ const fs = require('node:fs')
 const path = require('node:path')
 const YAML = require('yaml')
 const { loadEmailConfig } = require('../lib/config')
+const {
+  createEventsClient,
+  hasTriageTable,
+  resolveEventsEndpoint,
+} = require('../lib/eventsBridge')
 const { EmailStore } = require('../lib/store')
+const {
+  FORM_FIELDS,
+  createAccountForm,
+  buildAccountPayload,
+  renderAccountForm,
+} = require('./form')
 
 const SVG_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="1" y="3" width="14" height="10" rx="1.5" fill="none" stroke="#bb9af7" stroke-width="1.5"/><path d="M1.5 4l6.5 5 6.5-5" fill="none" stroke="#bb9af7" stroke-width="1.5"/></svg>'
-
-const FORM_FIELDS = [
-  { key: 'id', label: 'Account ID', kind: 'text', placeholder: 'e.g. work' },
-  {
-    key: 'emailAddress',
-    label: 'Email',
-    kind: 'text',
-    placeholder: 'alice@example.com',
-  },
-  { key: 'agent', label: 'Agent', kind: 'cycleAgent' },
-  { key: 'allowSend', label: 'Allow Send', kind: 'bool' },
-  {
-    key: 'imapHost',
-    label: 'IMAP Host',
-    kind: 'text',
-    placeholder: 'imap.gmail.com',
-  },
-  { key: 'imapPort', label: 'IMAP Port', kind: 'text', placeholder: '993' },
-  {
-    key: 'imapUser',
-    label: 'IMAP User',
-    kind: 'text',
-    placeholder: '(same as Email)',
-  },
-  {
-    key: 'imapPass',
-    label: 'IMAP Pass',
-    kind: 'password',
-    placeholder: 'app password',
-  },
-  {
-    key: 'smtpHost',
-    label: 'SMTP Host',
-    kind: 'text',
-    placeholder: 'smtp.gmail.com',
-  },
-  { key: 'smtpPort', label: 'SMTP Port', kind: 'text', placeholder: '465' },
-  {
-    key: 'smtpUser',
-    label: 'SMTP User',
-    kind: 'text',
-    placeholder: '(same as Email)',
-  },
-  {
-    key: 'smtpPass',
-    label: 'SMTP Pass',
-    kind: 'password',
-    placeholder: 'app password',
-  },
-]
 
 module.exports = (host) => {
   const state = {
@@ -90,26 +51,42 @@ module.exports = (host) => {
   }
 
   const loadData = () => {
+    const cfgPath = getConfigPath()
     try {
-      const cfgPath = getConfigPath()
-      const cfg = loadEmailConfig({
-        configPath: fs.existsSync(cfgPath) ? cfgPath : null,
-      })
-      state.accounts = cfg.loadedFrom ? cfg.accounts || [] : []
-      const store = EmailStore({
-        dbPath: path.join(path.dirname(cfgPath), 'email.db'),
-      })
-      try {
-        state.quarantined = store.search({
-          triageStatus: 'quarantined',
-          limit: 30,
-        })
-        state.recent = store.search({ limit: 30 })
-      } finally {
-        store.close()
+      if (fs.existsSync(cfgPath)) {
+        const cfg = loadEmailConfig({ configPath: cfgPath })
+        state.accounts = cfg.accounts || []
+      } else {
+        state.accounts = []
       }
     } catch {
       state.accounts = []
+    }
+
+    state.quarantined = []
+    state.recent = []
+    try {
+      const eventsDir = host.profileRoot
+        ? path.join(host.profileRoot, '.page', 'events')
+        : null
+      const conn = resolveEventsEndpoint({ eventsDir })
+      if (conn?.dbPath && hasTriageTable(conn.dbPath)) {
+        const eventsClient = createEventsClient({
+          endpoint: conn.endpoint,
+          token: conn.token,
+        })
+        const store = EmailStore({ dbPath: conn.dbPath, eventsClient })
+        try {
+          state.quarantined = store.search({
+            triageStatus: 'quarantined',
+            limit: 30,
+          })
+          state.recent = store.search({ limit: 30 })
+        } finally {
+          store.close()
+        }
+      }
+    } catch {
       state.quarantined = []
       state.recent = []
     }
@@ -150,43 +127,24 @@ module.exports = (host) => {
   const saveForm = () => {
     const form = state.form
     if (!form) return
-    const id = String(form.id || '').trim()
-    const emailAddress = String(form.emailAddress || '').trim()
-    if (!id || !emailAddress) {
-      form.error = 'Account ID and Email are required.'
+    const res = buildAccountPayload(form)
+    if (res.error) {
+      form.error = res.error
       host.redraw()
       return
     }
     const raw = readRawYaml()
     const list = Array.isArray(raw.accounts) ? [...raw.accounts] : []
-    const nextAcct = {
-      id,
-      emailAddress,
-      ...(form.agent && form.agent !== '(shared)' ? { agent: form.agent } : {}),
-      allowSend: Boolean(form.allowSend),
-      imap: {
-        host: String(form.imapHost || '').trim(),
-        port: Number(form.imapPort) || 993,
-        username: String(form.imapUser || '').trim() || emailAddress,
-        password: String(form.imapPass || ''),
-      },
-      smtp: {
-        host: String(form.smtpHost || '').trim(),
-        port: Number(form.smtpPort) || 465,
-        username: String(form.smtpUser || '').trim() || emailAddress,
-        password: String(form.smtpPass || ''),
-      },
-    }
     const existingIdx = form.isNew
       ? -1
       : list.findIndex((a) => (a.id || a.emailAddress) === form.origId)
-    if (existingIdx >= 0) list[existingIdx] = nextAcct
-    else list.push(nextAcct)
+    if (existingIdx >= 0) list[existingIdx] = res.account
+    else list.push(res.account)
     writeRawYaml({ ...raw, accounts: list })
     state.form = null
     host.exitEditMode?.()
     loadData()
-    host.notify(`Saved email account '${id}'`, 'ok')
+    host.notify(`Saved email account '${res.account.id}'`, 'ok')
   }
 
   const handleFormKey = (stroke) => {
@@ -202,6 +160,12 @@ module.exports = (host) => {
       form.fieldIdx =
         (form.fieldIdx - 1 + FORM_FIELDS.length) % FORM_FIELDS.length
       syncFormFocus()
+      return true
+    }
+    if (stroke === 'ctrl+e' && f.allowEnv) {
+      const st = form[f.key]
+      st.mode = st.mode === 'env' ? 'text' : 'env'
+      form.error = null
       return true
     }
     if (f.kind === 'cycleAgent') {
@@ -236,25 +200,12 @@ module.exports = (host) => {
   }
 
   const openAccountForm = (acct = null, scope = null) => {
-    const isNew = !acct
-    state.form = {
-      isNew,
-      origId: acct?.id || null,
-      fieldIdx: 0,
-      id: acct?.id || '',
-      emailAddress: acct?.emailAddress || '',
-      agent: acct?.agent || scope?.agent?.slug || '(shared)',
-      allowSend: Boolean(acct?.allowSend),
-      imapHost: acct?.imap?.host || '',
-      imapPort: String(acct?.imap?.port || 993),
-      imapUser: acct?.imap?.username || '',
-      imapPass: acct?.imap?.password || '',
-      smtpHost: acct?.smtp?.host || '',
-      smtpPort: String(acct?.smtp?.port || 465),
-      smtpUser: acct?.smtp?.username || '',
-      smtpPass: acct?.smtp?.password || '',
-      error: null,
-    }
+    const raw = readRawYaml()
+    const rawList = Array.isArray(raw.accounts) ? raw.accounts : []
+    const rawAcct = acct
+      ? rawList.find((a) => (a.id || a.emailAddress) === acct.id) || null
+      : null
+    state.form = createAccountForm({ acct, rawAcct, scope })
     syncFormFocus()
   }
 
@@ -294,9 +245,7 @@ module.exports = (host) => {
       )
     },
 
-    onMount: () => {
-      loadData()
-    },
+    onMount: () => loadData(),
 
     onScopeChange: () => {
       state.selectedIndex = 0
@@ -362,160 +311,24 @@ module.exports = (host) => {
       const isProfile = scope.level === 'profile'
 
       if (state.form) {
-        const form = state.form
-        return {
-          type: 'layout',
-          direction: 'vertical',
-          height: 'fill',
-          inner: [
-            {
-              type: 'layout',
-              direction: 'horizontal',
-              height: 1,
-              bg: '#1f2335',
-              inner: [
-                {
-                  type: 'text',
-                  text: ` ${form.isNew ? 'Add Email Account' : `Edit Account: ${form.origId}`}`,
-                  fg: '#bb9af7',
-                  bold: true,
-                  width: 'fill',
-                },
-                {
-                  type: 'text',
-                  text: '[Tab/↑/↓:field] [←/→/Space:toggle] [Enter:save] [Esc:cancel] ',
-                  fg: '#565f89',
-                },
-              ],
-            },
-            {
-              type: 'scroll',
-              id: 'emailFormScroll',
-              height: 'fill',
-              inner: [
-                {
-                  type: 'layout',
-                  direction: 'vertical',
-                  padding: [1, 1, 1, 1],
-                  inner: [
-                    ...FORM_FIELDS.map((f, idx) => {
-                      const active = idx === form.fieldIdx
-                      const val = form[f.key]
-                      if (
-                        active &&
-                        (f.kind === 'text' || f.kind === 'password')
-                      ) {
-                        return {
-                          type: 'layout',
-                          direction: 'horizontal',
-                          height: 1,
-                          bg: '#24283b',
-                          inner: [
-                            {
-                              type: 'text',
-                              text: `▸ ${f.label.padEnd(13)} `,
-                              fg: '#9ece6a',
-                              bold: true,
-                            },
-                            {
-                              type: 'input',
-                              id: `emailForm_${f.key}`,
-                              width: 'fill',
-                              caret: { mode: 'invert' },
-                              ...(f.kind === 'password' ? { mask: '*' } : {}),
-                              value: String(val || ''),
-                              placeholder: f.placeholder || '',
-                              placeholderStyle: { fg: '#565f89', italic: true },
-                              fg: '#c0caf5',
-                              bg: '#16161e',
-                              onChange: (_ctx, { value }) => {
-                                form[f.key] = value
-                                form.error = null
-                              },
-                              onSubmit: () => saveForm(),
-                            },
-                          ],
-                        }
-                      }
-                      const display =
-                        f.kind === 'password'
-                          ? val
-                            ? '•'.repeat(Math.min(12, String(val).length))
-                            : '(unset)'
-                          : f.kind === 'bool'
-                            ? `< ${val ? 'yes' : 'no'} >`
-                            : f.kind === 'cycleAgent'
-                              ? `< ${val || '(shared)'} >`
-                              : String(val || '(unset)')
-                      return {
-                        type: 'layout',
-                        direction: 'horizontal',
-                        height: 1,
-                        bg: active ? '#24283b' : undefined,
-                        onClick: () => {
-                          form.fieldIdx = idx
-                          syncFormFocus()
-                        },
-                        inner: [
-                          {
-                            type: 'text',
-                            text: `${active ? '▸ ' : '  '}${f.label.padEnd(13)} `,
-                            fg: active ? '#7aa2f7' : '#c0caf5',
-                            bold: active,
-                          },
-                          {
-                            type: 'text',
-                            text: display,
-                            fg:
-                              f.kind === 'cycleAgent' || f.kind === 'bool'
-                                ? '#7dcfff'
-                                : val
-                                  ? '#c0caf5'
-                                  : '#565f89',
-                            width: 'fill',
-                          },
-                        ],
-                      }
-                    }),
-                    { type: 'text', text: '', height: 1 },
-                    {
-                      type: 'layout',
-                      direction: 'horizontal',
-                      height: 1,
-                      inner: [
-                        {
-                          type: 'text',
-                          text: '  [Enter: Save Account] ',
-                          fg: '#9ece6a',
-                          bold: true,
-                          onClick: () => saveForm(),
-                        },
-                        {
-                          type: 'text',
-                          text: '  [Esc: Cancel]',
-                          fg: '#565f89',
-                          onClick: () => {
-                            state.form = null
-                            host.exitEditMode?.()
-                          },
-                        },
-                        ...(form.error
-                          ? [
-                              {
-                                type: 'text',
-                                text: `   ${form.error}`,
-                                fg: '#f7768e',
-                              },
-                            ]
-                          : []),
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        }
+        return renderAccountForm({
+          form: state.form,
+          onSelectField: (idx) => {
+            state.form.fieldIdx = idx
+            syncFormFocus()
+          },
+          onToggleMode: (f) => {
+            const st = state.form[f.key]
+            st.mode = st.mode === 'env' ? 'text' : 'env'
+            state.form.error = null
+            host.redraw()
+          },
+          onSave: saveForm,
+          onCancel: () => {
+            state.form = null
+            host.exitEditMode?.()
+          },
+        })
       }
 
       return {
@@ -625,6 +438,11 @@ module.exports = (host) => {
     },
 
     onKey: (stroke, _ev, scope) => {
+      if (state.form && stroke === 'escape') {
+        state.form = null
+        host.exitEditMode?.()
+        return true
+      }
       if (stroke === 'n') {
         openAccountForm(null, scope)
         return true

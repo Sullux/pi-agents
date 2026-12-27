@@ -1,4 +1,4 @@
-const { THEME, paneBorderStyle } = require('../theme')
+const { INPUT_CARET, THEME, paneBorderStyle } = require('../theme')
 
 const buildScopeItems = ({ state, loader, plugins = [] }) => {
   const runningCount = state.agents.filter((a) => a.running).length
@@ -289,7 +289,7 @@ const renderAgentsPicker = ({
                       type: 'input',
                       id: 'quickFollowInput',
                       width: 'fill',
-                      caret: { mode: 'invert' },
+                      caret: INPUT_CARET,
                       value: state.quickFollowText,
                       placeholder:
                         'Quick follow message... (Enter send, Esc cancel)',
