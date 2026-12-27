@@ -1,5 +1,7 @@
 const defaultFs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
+const YAML = require('yaml')
 const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
 const { ensureTargetContext } = require('../bridge/ensureContext')
@@ -7,9 +9,10 @@ const { tailSessionFile } = require('../session/tail')
 const { readSessionEntries } = require('../session/reader')
 const { formatEntryModel, spansToString } = require('../session/formatter')
 const { startAgentSession } = require('../runtime/agentSession')
-const { resolveContextRoots } = require('../runtime/contextRoots')
+const { resolveComputedContextFiles } = require('../runtime/contextRoots')
+const { setByDotPath, unsetByDotPath } = require('../config/yamlPatch')
 const { computeScope } = require('./state')
-const { isPluginRelevant } = require('./plugins')
+const { isPluginRelevant, resolveProfileRoot } = require('./plugins')
 const { toSlug } = require('../slug')
 
 const MAX_TAIL_ENTRIES = 120
@@ -72,6 +75,7 @@ const TuiRuntime = ({
   clientFactory = ControlClient,
   tailImpl = tailSessionFile,
   startImpl = startAgentSession,
+  homeDir = loader?.homeDir || os.homedir(),
   fs = defaultFs,
   redraw,
   getPlugins,
@@ -93,6 +97,106 @@ const TuiRuntime = ({
   const resolveAgentHome = (agentSlug) => {
     const res = resolveAgentSettingsSafe(agentSlug)
     return res?.resolved?.home || path.join(loader.agentsRoot, agentSlug)
+  }
+
+  const listAvailableTemplates = () => {
+    const dirs = loader?.getTemplateSearchDirs?.() || []
+    const seen = new Set()
+    const names = []
+    for (const dir of dirs) {
+      if (!dir || !fs.existsSync?.(dir) || !fs.readdirSync) continue
+      try {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const fname = typeof entry === 'string' ? entry : entry.name
+          if (!/\.(ya?ml)$/i.test(fname)) continue
+          const name = fname.replace(/\.(ya?ml)$/i, '')
+          if (!seen.has(name)) {
+            seen.add(name)
+            names.push(name)
+          }
+        }
+      } catch {}
+    }
+    return ['(none)', ...names]
+  }
+
+  const createAgent = async ({
+    name,
+    template = null,
+    model = null,
+    thinking = null,
+  } = {}) => {
+    const cleanName = String(name || '').trim()
+    if (!cleanName) return { ok: false, error: 'Agent name is required.' }
+    const payload = {}
+    if (template && template !== '(none)') payload.template = template
+    if (model && String(model).trim()) payload.model = String(model).trim()
+    if (thinking && thinking !== '(inherit)') payload.thinking = thinking
+
+    try {
+      const created = loader.agent?.create
+        ? loader.agent.create(cleanName, payload)
+        : (() => {
+            const slug = toSlug(cleanName)
+            loader.agent.save(slug, { name: cleanName, ...payload })
+            return { slug, name: cleanName, data: payload }
+          })()
+      const resolvedHome = resolveAgentSettingsSafe(created.slug)?.resolved
+        ?.home
+      if (resolvedHome && !fs.existsSync?.(resolvedHome) && fs.mkdirSync) {
+        fs.mkdirSync(resolvedHome, { recursive: true })
+      }
+      await refreshWorkspace()
+      const idx = state.agents.findIndex((a) => a.slug === created.slug)
+      if (idx >= 0) state.pickerCursor = idx + 1
+      state.toast = { text: `Created agent '${created.slug}'`, level: 'ok' }
+      redraw?.()
+      return { ok: true, ...created }
+    } catch (err) {
+      state.toast = { text: err.message, level: 'error' }
+      redraw?.()
+      return { ok: false, error: err.message }
+    }
+  }
+
+  const removeAgent = async (slugRef, { purge = true } = {}) => {
+    const slug = toSlug(slugRef || '')
+    const ag = state.agents.find((a) => a.slug === slug)
+    if (!ag) return { ok: false, error: `Agent '${slugRef}' not found.` }
+
+    if (ag.running && ag.pid) {
+      try {
+        process.kill(ag.pid, 'SIGTERM')
+      } catch {}
+    }
+    try {
+      const res = loader.agent?.remove
+        ? loader.agent.remove(ag.slug, { purge })
+        : { ok: false, error: 'Agent removal unsupported by loader.' }
+      if (!res?.ok) {
+        state.toast = { text: res?.error || 'Remove failed', level: 'error' }
+        redraw?.()
+        return res
+      }
+      if (state.selectedAgentSlug === ag.slug) {
+        state.selectedAgentSlug = null
+        state.selectedContextSlug = null
+        state.contexts = []
+        state.entries = []
+      }
+      await refreshWorkspace()
+      state.pickerCursor = Math.min(state.pickerCursor, state.agents.length)
+      state.toast = {
+        text: `Removed agent '${ag.slug}'`,
+        level: 'warn',
+      }
+      redraw?.()
+      return res
+    } catch (err) {
+      state.toast = { text: err.message, level: 'error' }
+      redraw?.()
+      return { ok: false, error: err.message }
+    }
   }
 
   const refreshWorkspace = async () => {
@@ -185,11 +289,7 @@ const TuiRuntime = ({
 
   const listScopeConfigFiles = (scope) => {
     const files = []
-    const profileRoot =
-      loader?.profileRoot ||
-      (loader?.agentsRoot
-        ? path.dirname(path.dirname(loader.agentsRoot))
-        : null)
+    const profileRoot = resolveProfileRoot(loader)
     if (profileRoot) {
       const profileYaml = path.join(profileRoot, '.page', 'profile.yaml')
       files.push({
@@ -228,8 +328,18 @@ const TuiRuntime = ({
           }
         }
       }
-      const agentYaml = path.join(loader.agentsRoot, `${scope.agent.slug}.yaml`)
-      if (!seen.has(agentYaml)) {
+      const agentYaml =
+        loader?.agent?.getYamlConfigPath?.(scope.agent.slug) ||
+        (profileRoot
+          ? path.join(
+              profileRoot,
+              '.page',
+              'agents',
+              `${scope.agent.slug}.yaml`,
+            )
+          : null)
+      if (agentYaml && !seen.has(agentYaml)) {
+        seen.add(agentYaml)
         files.push({
           label: `${scope.agent.slug}.yaml`,
           layer: 'agent',
@@ -238,35 +348,108 @@ const TuiRuntime = ({
         })
       }
       const ctxCwd = scope.context?.cwd || resolvedWrap?.resolved?.cwd
-      const roots = resolveContextRoots({
+      const roots = resolveComputedContextFiles({
         cwd: ctxCwd || profileRoot,
-        extraRoots: resolvedWrap?.resolved?.contextRoots || [],
+        contextRoots: resolvedWrap?.resolved?.contextRoots || [],
         fs,
       })
       for (const r of roots) {
-        if (!seen.has(r)) {
-          seen.add(r)
+        if (r?.path && path.isAbsolute(r.path) && !seen.has(r.path)) {
+          seen.add(r.path)
           files.push({
-            label: path.basename(r),
+            label: path.basename(r.path),
             layer: 'AGENTS.md',
-            path: r,
-            exists: fs.existsSync?.(r) || false,
+            path: r.path,
+            exists: fs.existsSync?.(r.path) || false,
           })
         }
       }
     } else if (profileRoot) {
-      const roots = resolveContextRoots({ cwd: profileRoot, fs })
+      const seen = new Set(files.map((f) => f.path))
+      const roots = resolveComputedContextFiles({ cwd: profileRoot, fs })
       for (const r of roots) {
-        files.push({
-          label: path.basename(r),
-          layer: 'AGENTS.md',
-          path: r,
-          exists: fs.existsSync?.(r) || false,
-        })
+        if (r?.path && path.isAbsolute(r.path) && !seen.has(r.path)) {
+          seen.add(r.path)
+          files.push({
+            label: path.basename(r.path),
+            layer: 'AGENTS.md',
+            path: r.path,
+            exists: fs.existsSync?.(r.path) || false,
+          })
+        }
       }
     }
 
     return files
+  }
+
+  const readYamlMapping = (filePath) => {
+    if (!filePath || !fs.existsSync?.(filePath)) return {}
+    try {
+      const parsed = YAML.parse(fs.readFileSync(filePath, 'utf8'))
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed
+        : {}
+    } catch {
+      return {}
+    }
+  }
+
+  const patchYamlFile = async ({
+    filePath,
+    dotPath,
+    value,
+    unset = false,
+  } = {}) => {
+    if (!filePath) return { ok: false, error: 'Missing file path.' }
+    try {
+      const data = readYamlMapping(filePath)
+      if (unset) unsetByDotPath(data, dotPath)
+      else setByDotPath(data, dotPath, value)
+      const dir = path.dirname(filePath)
+      if (dir && fs.mkdirSync && !fs.existsSync?.(dir)) {
+        fs.mkdirSync(dir, { recursive: true })
+      }
+      fs.writeFileSync(filePath, YAML.stringify(data))
+      await refreshWorkspace()
+      state.toast = {
+        text: unset ? `Unset ${dotPath}` : `Saved ${dotPath}`,
+        level: 'ok',
+      }
+      redraw?.()
+      return { ok: true, data }
+    } catch (err) {
+      state.toast = { text: err.message, level: 'error' }
+      redraw?.()
+      return { ok: false, error: err.message }
+    }
+  }
+
+  const resolveEffectiveSettings = (scope) => {
+    if (scope?.agent?.slug) {
+      return (
+        resolveAgentSettingsSafe(scope.agent.slug) || {
+          resolved: {},
+          provenance: {},
+        }
+      )
+    }
+    const profilePath = loader?.profile?.getProfileYamlPath?.()
+    const settingsPath = path.join(homeDir, '.page', 'settings.yaml')
+    const settingsData = readYamlMapping(settingsPath)
+    const profileData = readYamlMapping(profilePath)
+    const merged = {
+      ...settingsData,
+      ...profileData,
+      compaction: {
+        ...(settingsData.compaction || {}),
+        ...(profileData.compaction || {}),
+      },
+    }
+    const provenance = {}
+    for (const k of Object.keys(settingsData)) provenance[k] = 'settings.yaml'
+    for (const k of Object.keys(profileData)) provenance[k] = 'profile.yaml'
+    return { resolved: merged, provenance }
   }
 
   const stopWatchers = () => {
@@ -555,6 +738,9 @@ const TuiRuntime = ({
   return {
     refreshWorkspace,
     listScopeConfigFiles,
+    readYamlMapping,
+    patchYamlFile,
+    resolveEffectiveSettings,
     syncWatchers,
     onScopeUpdated,
     selectScope,
@@ -563,6 +749,9 @@ const TuiRuntime = ({
     dispatchAgent,
     interruptAgent,
     toggleAgentRun,
+    listAvailableTemplates,
+    createAgent,
+    removeAgent,
     startPolling,
     stop,
   }

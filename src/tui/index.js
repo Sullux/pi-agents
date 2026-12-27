@@ -4,7 +4,11 @@ const YAML = require('yaml')
 const { Tui } = require('@sullux/tui')
 const { detectCapabilities } = require('./theme')
 const { createInitialState, computeScope } = require('./state')
-const { loadTuiConfig, loadSkillPlugins } = require('./plugins')
+const {
+  loadTuiConfig,
+  loadSkillPlugins,
+  resolveProfileRoot,
+} = require('./plugins')
 const { openInEditorAsync } = require('./editor')
 const { buildCoreActions, KeyRouter, focusIdForRing } = require('./keymap')
 const { TuiRuntime } = require('./runtime')
@@ -34,6 +38,7 @@ const createPageTui = ({
 } = {}) => {
   const profileName =
     flags.profile ||
+    loader?.activeProfileName ||
     loader?.getProfileInfo?.()?.active ||
     loader?.profileName ||
     'default'
@@ -51,10 +56,27 @@ const createPageTui = ({
   let plugins = []
   let runtime = null
   let keyRouter = null
+  let suspending = false
 
   const redraw = () => app?.redraw?.()
   const setFocus = (id) => {
     if (app?.ctx?.setFocus) app.ctx.setFocus(id)
+  }
+
+  const suspendTui = (fn) => {
+    if (!app) return fn?.()
+    const prevFocus = app?.ctx?.focusedId || focusIdForRing(state)
+    suspending = true
+    app.stop()
+    try {
+      return fn?.()
+    } finally {
+      suspending = false
+      app.start()
+      if (prevFocus) setFocus(prevFocus)
+      runtime?.refreshWorkspace?.()?.then?.(() => redraw())
+      redraw()
+    }
   }
 
   const openAgentsModal = () => {
@@ -69,6 +91,25 @@ const createPageTui = ({
     redraw()
   }
 
+  const openCreateAgentOverlay = () => {
+    const templates = runtime?.listAvailableTemplates?.() || ['(none)']
+    const defaultIdx = Math.max(0, templates.indexOf('assistant'))
+    state.overlay = {
+      kind: 'createAgent',
+      returnRing: state.focusRing,
+      field: 'name',
+      name: '',
+      templates,
+      templateIdx: defaultIdx,
+      model: '',
+      thinkingIdx: 0,
+      error: null,
+    }
+    state.mode = 'edit'
+    setFocus('createAgentNameInput')
+    redraw()
+  }
+
   const getPlugins = () => plugins
   const getActions = () => [
     ...buildCoreActions({
@@ -77,6 +118,7 @@ const createPageTui = ({
       pluginsRef: getPlugins,
       setFocus,
       openAgentsModal,
+      openCreateAgentOverlay,
     }),
     ...plugins.flatMap((p) =>
       (p.actions || []).map((a) => ({
@@ -110,16 +152,34 @@ const createPageTui = ({
       setFocus('mainPane')
       redraw()
     },
+    enterEditMode: (inputId, { onCancel } = {}) => {
+      state.mode = 'edit'
+      state.onCancelEdit = typeof onCancel === 'function' ? onCancel : null
+      if (inputId) setFocus(inputId)
+      redraw()
+    },
+    exitEditMode: () => {
+      state.onCancelEdit = null
+      state.mode = 'nav'
+      state.focusRing = 'main'
+      setFocus('mainPane')
+      redraw()
+    },
     openInEditor: (filePath) => {
       const res = openInEditorAsync({
         filePath,
         editorConfig: tuiConfig.editor,
         env,
+        fs,
+        suspendTui,
         ...(spawnImpl ? { spawnImpl } : {}),
       })
       state.toast = res.ok
         ? {
-            text: `Opened ${path.basename(filePath)} (${res.bin})`,
+            text:
+              res.mode === 'terminal'
+                ? `Closed ${path.basename(filePath)} (${res.bin})`
+                : `Opened ${path.basename(filePath)} (${res.bin})`,
             level: 'ok',
           }
         : { text: res.error, level: 'error' }
@@ -132,11 +192,7 @@ const createPageTui = ({
       app?.loader?.loadFile?.(absPath, modules) || YAML.parse,
     listAgents: () => state.agents,
     listContexts: () => state.contexts,
-    profileRoot:
-      loader?.profileRoot ||
-      (loader?.agentsRoot
-        ? path.dirname(path.dirname(loader.agentsRoot))
-        : null),
+    profileRoot: resolveProfileRoot(loader),
     agentsRoot: loader?.agentsRoot || null,
   }
 
@@ -148,6 +204,7 @@ const createPageTui = ({
     clientFactory: controlClientFactory,
     tailImpl,
     startImpl,
+    homeDir,
     fs,
     redraw,
     getPlugins,
@@ -183,6 +240,7 @@ const createPageTui = ({
     runtime,
     getPlugins,
     getActions,
+    getCtx: () => app?.ctx,
     keybindings: tuiConfig.keybindings,
     setFocus,
     redraw,
@@ -244,6 +302,14 @@ const createPageTui = ({
     },
     truecolor: state.capabilities.truecolor,
     mouse: true,
+    onCopy: (_ctx, meta) => {
+      if (!meta?.text) return
+      state.toast = {
+        text: `Selection copied to clipboard (${meta.chars} chars)`,
+        level: 'ok',
+      }
+      redraw()
+    },
     autoFocus: false,
     stdin,
     stdout,
@@ -279,6 +345,7 @@ const createPageTui = ({
     keyRouter,
     plugins,
     pluginErrors: loaded.errors,
+    isSuspending: () => suspending,
     start,
     stop,
   }
@@ -289,6 +356,7 @@ const runPageTui = async (opts = {}) => {
   await tui.start()
   await new Promise((resolve) => {
     tui.app.onExit(() => {
+      if (tui.isSuspending?.()) return
       tui.runtime.stop()
       resolve()
     })

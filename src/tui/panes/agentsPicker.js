@@ -2,7 +2,11 @@ const { THEME, paneBorderStyle } = require('../theme')
 
 const buildScopeItems = ({ state, loader, plugins = [] }) => {
   const runningCount = state.agents.filter((a) => a.running).length
-  const profileRoot = loader?.profileRoot || loader?.agentsRoot || '-'
+  const profileRoot =
+    loader?.profileRoot ||
+    loader?.activeProfile?.path ||
+    loader?.agentsRoot ||
+    '-'
   const skillCount = plugins.filter((p) => !p.isBuiltin).length
 
   return [
@@ -25,7 +29,7 @@ const buildScopeItems = ({ state, loader, plugins = [] }) => {
   ]
 }
 
-const renderScopeCard = ({ item, index, selected, onClick }) => {
+const renderScopeCard = ({ item, selected, onClick }) => {
   const indent = '  '.repeat(item.depth || 0)
   const bg = selected ? THEME.cardBg : THEME.panelBg
 
@@ -33,7 +37,7 @@ const renderScopeCard = ({ item, index, selected, onClick }) => {
     return {
       type: 'border',
       height: 5,
-      margin: [0, 0, 0, 1],
+      padding: [1, 0, 1, 0],
       ...paneBorderStyle(selected),
       bg,
       onClick,
@@ -87,7 +91,7 @@ const renderScopeCard = ({ item, index, selected, onClick }) => {
                 },
                 {
                   type: 'text',
-                  text: '[Space/Enter] open profile menu',
+                  text: '[Space/Enter] open profile menu   [n] new agent',
                   fg: THEME.accent,
                 },
               ],
@@ -113,7 +117,7 @@ const renderScopeCard = ({ item, index, selected, onClick }) => {
   return {
     type: 'border',
     height: 5,
-    margin: [0, 0, 0, 1],
+    padding: [1, 0, 1, 0],
     ...paneBorderStyle(selected),
     bg,
     onClick,
@@ -138,12 +142,12 @@ const renderScopeCard = ({ item, index, selected, onClick }) => {
               },
               {
                 type: 'text',
-                text: `${indent}  ${ag.model || 'default'} • ${ag.thinking || 'std'} • ctx:${ctxPct}`,
+                text: `${indent}  ${ag.model || 'default'} • ${ag.thinking || 'off'} • ctx ${ctxPct}`,
                 fg: THEME.fg,
               },
               {
                 type: 'text',
-                text: `${indent}  context: ${ag.activeContext || '(none)'}${ag.queuedFollowUps ? `  q:${ag.queuedFollowUps}` : ''}`,
+                text: `${indent}  ctx: ${ag.activeContext || '(none)'}${ag.queuedFollowUps ? ` • q:${ag.queuedFollowUps}` : ''}`,
                 fg: THEME.muted,
               },
             ],
@@ -153,10 +157,10 @@ const renderScopeCard = ({ item, index, selected, onClick }) => {
             direction: 'vertical',
             width: 'fill',
             bg,
-            inner: [0, 1, 2].map((i) => ({
+            inner: [0, 1, 2].map((lineIdx) => ({
               type: 'text',
-              text: feedLines[i] ? `│ ${feedLines[i]}` : '│',
-              fg: i === feedLines.length - 1 ? THEME.fg : THEME.muted,
+              text: feedLines[lineIdx] || '',
+              fg: lineIdx === feedLines.length - 1 ? THEME.fg : THEME.muted,
             })),
           },
         ],
@@ -177,42 +181,77 @@ const renderAgentsPicker = ({
 }) => {
   const items = buildScopeItems({ state, loader, plugins })
   const cursor = Math.min(Math.max(0, items.length - 1), state.pickerCursor)
-  const focused = isModal || state.focusRing === 'agents'
+  const focused = isModal
+    ? state.agentsModalOpen
+    : state.focusRing === 'agents' && !state.agentsModalOpen
+  const currentItem = items[cursor]
+  const runVerb =
+    currentItem?.kind === 'agent' && currentItem.agent?.running
+      ? 'stop'
+      : 'start'
+
+  const cardRows = []
+  items.forEach((item, idx) => {
+    cardRows.push(
+      renderScopeCard({
+        item,
+        selected: idx === cursor,
+        onClick: () => {
+          state.pickerCursor = idx
+          onSelectItem?.(item)
+        },
+      }),
+    )
+    if (idx < items.length - 1) {
+      cardRows.push({ type: 'text', text: '', height: 1, bg: THEME.bg })
+    }
+  })
+
+  if (state.agents.length === 0) {
+    cardRows.push({
+      type: 'text',
+      text: '  No agents registered yet — press [n] to create your first agent.',
+      fg: THEME.yellow,
+      bg: THEME.bg,
+      margin: [0, 1, 0, 0],
+    })
+  }
 
   return {
     type: 'border',
     id: isModal ? 'agentsModalPane' : 'agentsViewPane',
     focusable: true,
-    order: 1,
+    order: isModal ? 50 : 1,
     width: isModal ? '92%' : 'fill',
     height: isModal ? '86%' : 'fill',
+    padding: [1, 0, 1, 0],
     clip: true,
+    bg: THEME.bg,
     ...paneBorderStyle(focused, Boolean(state.quickFollowTarget)),
     inner: [
       {
         type: 'layout',
         direction: 'vertical',
+        width: 'fill',
         height: 'fill',
-        bg: THEME.panelBg,
+        bg: THEME.bg,
         inner: [
           {
             type: 'layout',
             direction: 'horizontal',
             height: 1,
-            bg: THEME.headerBg,
+            bg: THEME.bg,
             inner: [
               {
                 type: 'text',
-                text: isModal
-                  ? ` Switch Agent / Profile  (${items.length - 1} agents)  [Esc: close]`
-                  : ` Agents & Profiles — ${state.profile || 'default'}  (${items.length - 1} agents)`,
+                text: ` Agents & Profiles – ${state.profile || 'default'}`,
                 fg: THEME.accent,
                 bold: true,
                 width: 'fill',
               },
               {
                 type: 'text',
-                text: '[j/k] [Space/Enter:open] [r:start/stop] [x:interrupt] [f:follow] ',
+                text: `[Enter:open] [n:new] [r:${runVerb}] [x:int] [f:follow] [d:remove]${isModal ? ' [Esc:close]' : ''}`,
                 fg: THEME.muted,
               },
             ],
@@ -221,25 +260,14 @@ const renderAgentsPicker = ({
             type: 'scroll',
             id: isModal ? 'agentsModalScroll' : 'agentsViewScroll',
             height: 'fill',
-            ensureVisible: `picker-card-${cursor}`,
+            bg: THEME.bg,
+            margin: [0, 1, 0, 0],
             inner: [
               {
                 type: 'layout',
                 direction: 'vertical',
-                padding: [1, 0, 1, 0],
-                inner: items.map((item, idx) => ({
-                  ...renderScopeCard({
-                    item,
-                    index: idx,
-                    selected: idx === cursor,
-                    onClick: () => {
-                      state.pickerCursor = idx
-                      onSelectItem?.(item)
-                      redraw?.()
-                    },
-                  }),
-                  id: `picker-card-${idx}`,
-                })),
+                bg: THEME.bg,
+                inner: cardRows,
               },
             ],
           },
@@ -253,7 +281,7 @@ const renderAgentsPicker = ({
                   inner: [
                     {
                       type: 'text',
-                      text: ` Quick follow -> ${state.quickFollowTarget}: `,
+                      text: ` follow @${state.quickFollowTarget} > `,
                       fg: THEME.green,
                       bold: true,
                     },
@@ -262,9 +290,8 @@ const renderAgentsPicker = ({
                       id: 'quickFollowInput',
                       width: 'fill',
                       value: state.quickFollowText,
-                      submitMode: 'enter',
-                      clearOnSubmit: true,
-                      placeholder: 'Type message & Enter (Esc cancels)...',
+                      placeholder:
+                        'Quick follow message... (Enter send, Esc cancel)',
                       placeholderStyle: { fg: THEME.muted, italic: true },
                       fg: THEME.fg,
                       bg: THEME.panelBg,

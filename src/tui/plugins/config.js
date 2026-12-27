@@ -1,16 +1,112 @@
 const defaultFs = require('node:fs')
 const { THEME } = require('../theme')
 
+const THINKING_CYCLE = ['(unset)', 'off', 'low', 'medium', 'high']
+
+const getByDotPath = (obj, dotPath) => {
+  const parts = String(dotPath).split('.').filter(Boolean)
+  let cur = obj
+  for (const p of parts) {
+    if (!cur || typeof cur !== 'object') return undefined
+    cur = cur[p]
+  }
+  return cur
+}
+
+const isYamlFile = (file) =>
+  Boolean(file?.path && /\.(ya?ml)$/i.test(file.path))
+
+const formatVal = (val) => {
+  if (val === undefined || val === null || val === '') return '(unset)'
+  if (Array.isArray(val)) return val.length ? val.join(', ') : '[]'
+  if (typeof val === 'object') return JSON.stringify(val)
+  return String(val)
+}
+
+const parseFieldInput = (field, rawText) => {
+  const trimmed = String(rawText ?? '').trim()
+  if (!trimmed) return { unset: true }
+  if (field.kind === 'number') {
+    const num = Number(trimmed)
+    if (!Number.isFinite(num)) {
+      return { error: `${field.key} must be a number.` }
+    }
+    return { value: num }
+  }
+  if (field.kind === 'list') {
+    if (trimmed === '[]') return { value: [] }
+    return {
+      value: trimmed
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    }
+  }
+  return { value: trimmed }
+}
+
+const buildFieldRows = ({ file, localData, effective, templates = [] }) => {
+  const baseFields = [
+    ...(file?.label === 'agent.yaml' || file?.layer === 'agent'
+      ? [{ key: 'name', kind: 'text' }]
+      : []),
+    {
+      key: 'template',
+      kind: 'cycle',
+      choices: ['(unset)', ...templates.filter((t) => t !== '(none)')],
+    },
+    { key: 'model', kind: 'text' },
+    { key: 'thinking', kind: 'cycle', choices: THINKING_CYCLE },
+    { key: 'cwd', kind: 'text' },
+    { key: 'context', kind: 'text' },
+    { key: 'compaction.thresholdTokens', kind: 'number' },
+    { key: 'compaction.thresholdPercent', kind: 'number' },
+    { key: 'compaction.maxContextTokens', kind: 'number' },
+    { key: 'skills', kind: 'list' },
+    { key: 'instructions', kind: 'list' },
+  ]
+
+  return baseFields.map((f) => {
+    const localVal = getByDotPath(localData, f.key)
+    const isLocal = localVal !== undefined
+    const effVal = getByDotPath(effective?.resolved || {}, f.key)
+    const prov = effective?.provenance?.[f.key.split('.')[0]]
+    return {
+      ...f,
+      localVal,
+      isLocal,
+      effVal,
+      prov,
+    }
+  })
+}
+
 const ConfigBuiltinPlugin =
   ({ runtime, fs = defaultFs }) =>
   (host) => {
     let cursor = 0
+    let fieldCursor = 0
+    let subPane = 'files' // 'files' | 'fields'
+    let rawMode = false
+    let editingKey = null
+    let editingText = ''
 
     const getFiles = (scope) => runtime?.listScopeConfigFiles?.(scope) || []
 
+    const getFields = (picked, scope) => {
+      if (!isYamlFile(picked)) return []
+      const localData = runtime?.readYamlMapping?.(picked.path) || {}
+      const effective = runtime?.resolveEffectiveSettings?.(scope) || {
+        resolved: {},
+        provenance: {},
+      }
+      const templates = runtime?.listAvailableTemplates?.() || []
+      return buildFieldRows({ file: picked, localData, effective, templates })
+    }
+
     const readPreview = (filePath) => {
       if (!filePath || !fs.existsSync?.(filePath)) {
-        return '(file does not exist yet — press [e] or [Space] to create & open in editor)'
+        return '(file does not exist yet — press [e] to create & open in editor)'
       }
       try {
         const raw = fs.readFileSync(filePath, 'utf8')
@@ -18,6 +114,60 @@ const ConfigBuiltinPlugin =
       } catch (err) {
         return `Error reading file: ${err.message}`
       }
+    }
+
+    const startEditingField = (field) => {
+      editingKey = field.key
+      editingText = field.isLocal
+        ? Array.isArray(field.localVal)
+          ? field.localVal.join(', ')
+          : String(field.localVal ?? '')
+        : ''
+      host.enterEditMode?.('configFieldInput', {
+        onCancel: () => {
+          editingKey = null
+          editingText = ''
+        },
+      })
+      host.redraw()
+    }
+
+    const commitFieldEdit = async (picked, field, rawText) => {
+      const parsed = parseFieldInput(field, rawText)
+      editingKey = null
+      editingText = ''
+      host.exitEditMode?.()
+      if (parsed.error) {
+        host.notify?.(parsed.error, 'error')
+        host.redraw()
+        return
+      }
+      await runtime?.patchYamlFile?.({
+        filePath: picked.path,
+        dotPath: field.key,
+        value: parsed.value,
+        unset: Boolean(parsed.unset),
+      })
+      host.redraw()
+    }
+
+    const cycleOrEditField = async (picked, field) => {
+      if (!picked || !field) return
+      if (field.kind === 'cycle') {
+        const choices = field.choices || THINKING_CYCLE
+        const curStr = field.isLocal ? String(field.localVal) : '(unset)'
+        const idx = choices.indexOf(curStr)
+        const nextVal = choices[(idx + 1) % choices.length]
+        await runtime?.patchYamlFile?.({
+          filePath: picked.path,
+          dotPath: field.key,
+          value: nextVal,
+          unset: nextVal === '(unset)',
+        })
+        host.redraw()
+        return
+      }
+      startEditingField(field)
     }
 
     return {
@@ -28,6 +178,10 @@ const ConfigBuiltinPlugin =
 
       onScopeChange: () => {
         cursor = 0
+        fieldCursor = 0
+        subPane = 'files'
+        editingKey = null
+        editingText = ''
       },
 
       renderBadge: ({ height, selected, scope }) => {
@@ -64,7 +218,7 @@ const ConfigBuiltinPlugin =
                   },
                   {
                     type: 'text',
-                    text: '  [e/Space] open in $EDITOR',
+                    text: '  [Enter] edit fields  [e] $EDITOR',
                     fg: THEME.muted,
                   },
                 ]
@@ -77,6 +231,19 @@ const ConfigBuiltinPlugin =
         const files = getFiles(scope)
         const clamped = Math.min(Math.max(0, files.length - 1), cursor)
         const picked = files[clamped] || null
+        const yamlSelected = isYamlFile(picked) && !rawMode
+        const fields = yamlSelected ? getFields(picked, scope) : []
+        const clampedField = Math.min(
+          Math.max(0, fields.length - 1),
+          fieldCursor,
+        )
+
+        const headerHint = yamlSelected
+          ? subPane === 'fields'
+            ? '[j/k] [Space/Enter:edit] [u:unset] [r:raw] [e:$EDITOR] [h/Esc:files] '
+            : '[j/k:file] [Enter/→:edit fields] [r:raw] [e:$EDITOR] '
+          : '[j/k:file] [r:fields] [e/Space:$EDITOR] '
+
         return {
           type: 'layout',
           direction: 'vertical',
@@ -90,14 +257,14 @@ const ConfigBuiltinPlugin =
               inner: [
                 {
                   type: 'text',
-                  text: ` Config & AGENTS.md Cascade (${scope.agent?.slug || scope.profile || 'profile'})`,
+                  text: ` Config (${scope.agent?.slug || scope.profile || 'profile'})`,
                   fg: THEME.magenta,
                   bold: true,
                   width: 'fill',
                 },
                 {
                   type: 'text',
-                  text: '[j/k:select] [e/Space:open in editor] ',
+                  text: headerHint,
                   fg: THEME.muted,
                 },
               ],
@@ -110,7 +277,7 @@ const ConfigBuiltinPlugin =
                 {
                   type: 'scroll',
                   id: 'configFilesScroll',
-                  width: '40%',
+                  width: '36%',
                   height: 'fill',
                   inner: [
                     {
@@ -122,7 +289,7 @@ const ConfigBuiltinPlugin =
                             const sel = idx === clamped
                             return {
                               type: 'text',
-                              text: `${sel ? '▸ ' : '  '}[${f.layer}] ${f.label}${f.exists ? '' : ' (new)'}`,
+                              text: `${sel && subPane === 'files' ? '▸ ' : sel ? '• ' : '  '}[${f.layer}] ${f.label}${f.exists ? '' : ' (new)'}`,
                               fg: sel
                                 ? THEME.accent
                                 : f.exists
@@ -132,6 +299,9 @@ const ConfigBuiltinPlugin =
                               bold: sel,
                               onClick: () => {
                                 cursor = idx
+                                fieldCursor = 0
+                                subPane = 'files'
+                                editingKey = null
                                 host.redraw()
                               },
                             }
@@ -160,17 +330,94 @@ const ConfigBuiltinPlugin =
                         ? [
                             {
                               type: 'text',
-                              text: picked.path,
+                              text: `${picked.path}${yamlSelected ? '  [Fields]' : ''}`,
                               fg: THEME.cyan,
                               bold: true,
                             },
-                            {
-                              type: 'text',
-                              wrap: true,
-                              text: readPreview(picked.path),
-                              fg: THEME.fg,
-                              margin: [0, 1, 0, 0],
-                            },
+                            { type: 'text', text: '', height: 1 },
+                            ...(yamlSelected
+                              ? fields.map((f, idx) => {
+                                  const sel =
+                                    subPane === 'fields' && idx === clampedField
+                                  if (editingKey === f.key) {
+                                    return {
+                                      type: 'layout',
+                                      direction: 'horizontal',
+                                      height: 1,
+                                      bg: THEME.cardBg,
+                                      inner: [
+                                        {
+                                          type: 'text',
+                                          text: `▸ ${f.key.padEnd(28)} `,
+                                          fg: THEME.green,
+                                          bold: true,
+                                        },
+                                        {
+                                          type: 'input',
+                                          id: 'configFieldInput',
+                                          width: 'fill',
+                                          value: editingText,
+                                          placeholder:
+                                            f.kind === 'list'
+                                              ? 'comma-separated (blank to unset)'
+                                              : 'value (blank to unset)',
+                                          placeholderStyle: {
+                                            fg: THEME.muted,
+                                            italic: true,
+                                          },
+                                          fg: THEME.fg,
+                                          bg: THEME.panelBg,
+                                          onChange: (_ctx, { value }) => {
+                                            editingText = value
+                                          },
+                                          onSubmit: (_ctx, { value }) => {
+                                            commitFieldEdit(picked, f, value)
+                                          },
+                                        },
+                                      ],
+                                    }
+                                  }
+                                  const valText = f.isLocal
+                                    ? formatVal(f.localVal)
+                                    : f.effVal !== undefined
+                                      ? `${formatVal(f.effVal)}  (inherited${f.prov ? `: ${f.prov}` : ''})`
+                                      : '(unset)'
+                                  return {
+                                    type: 'layout',
+                                    direction: 'horizontal',
+                                    height: 1,
+                                    bg: sel ? THEME.cardBg : undefined,
+                                    onClick: () => {
+                                      subPane = 'fields'
+                                      fieldCursor = idx
+                                      cycleOrEditField(picked, f)
+                                    },
+                                    inner: [
+                                      {
+                                        type: 'text',
+                                        text: `${sel ? '▸ ' : '  '}${f.key.padEnd(28)} `,
+                                        fg: sel ? THEME.accent : THEME.fg,
+                                        bold: sel,
+                                      },
+                                      {
+                                        type: 'text',
+                                        text: valText,
+                                        fg: f.isLocal
+                                          ? THEME.green
+                                          : THEME.muted,
+                                        width: 'fill',
+                                      },
+                                    ],
+                                  }
+                                })
+                              : [
+                                  {
+                                    type: 'text',
+                                    wrap: true,
+                                    text: readPreview(picked.path),
+                                    fg: THEME.fg,
+                                  },
+                                ]),
                           ]
                         : [],
                     },
@@ -184,17 +431,79 @@ const ConfigBuiltinPlugin =
 
       onKey: (stroke, _ev, scope) => {
         const files = getFiles(scope)
+        const clamped = Math.min(Math.max(0, files.length - 1), cursor)
+        const picked = files[clamped] || null
+        const yamlSelected = isYamlFile(picked) && !rawMode
+        const fields = yamlSelected ? getFields(picked, scope) : []
+
+        if (stroke === 'r') {
+          rawMode = !rawMode
+          if (rawMode) subPane = 'files'
+          return true
+        }
+        if (stroke === 'e') {
+          if (picked) host.openInEditor?.(picked.path)
+          return true
+        }
+
+        if (subPane === 'fields' && yamlSelected) {
+          if (stroke === 'j' || stroke === 'down') {
+            fieldCursor = Math.min(
+              Math.max(0, fields.length - 1),
+              fieldCursor + 1,
+            )
+            return true
+          }
+          if (stroke === 'k' || stroke === 'up') {
+            fieldCursor = Math.max(0, fieldCursor - 1)
+            return true
+          }
+          if (stroke === 'space' || stroke === 'enter') {
+            const f = fields[Math.min(fields.length - 1, fieldCursor)]
+            if (f) cycleOrEditField(picked, f)
+            return true
+          }
+          if (stroke === 'u' || stroke === 'backspace' || stroke === 'delete') {
+            const f = fields[Math.min(fields.length - 1, fieldCursor)]
+            if (f && picked) {
+              runtime?.patchYamlFile?.({
+                filePath: picked.path,
+                dotPath: f.key,
+                unset: true,
+              })
+            }
+            return true
+          }
+          if (stroke === 'h' || stroke === 'left' || stroke === 'escape') {
+            subPane = 'files'
+            return true
+          }
+          return false
+        }
+
         if (stroke === 'j' || stroke === 'down') {
           cursor = Math.min(Math.max(0, files.length - 1), cursor + 1)
+          fieldCursor = 0
           return true
         }
         if (stroke === 'k' || stroke === 'up') {
           cursor = Math.max(0, cursor - 1)
+          fieldCursor = 0
           return true
         }
-        if (stroke === 'e' || stroke === 'space' || stroke === 'enter') {
-          const picked = files[cursor]
-          if (picked) host.openInEditor?.(picked.path)
+        if (
+          (stroke === 'space' ||
+            stroke === 'enter' ||
+            stroke === 'l' ||
+            stroke === 'right') &&
+          picked
+        ) {
+          if (yamlSelected) {
+            subPane = 'fields'
+            fieldCursor = 0
+          } else {
+            host.openInEditor?.(picked.path)
+          }
           return true
         }
         return false
@@ -212,8 +521,24 @@ const ConfigBuiltinPlugin =
             if (picked) host.openInEditor?.(picked.path)
           },
         },
+        {
+          id: 'config.toggleRaw',
+          title: 'Config: Toggle Fields / Raw YAML View',
+          keyContext: 'plugin:config',
+          defaultKey: 'r',
+          run: () => {
+            rawMode = !rawMode
+            if (rawMode) subPane = 'files'
+            host.redraw()
+          },
+        },
       ],
     }
   }
 
-module.exports = { ConfigBuiltinPlugin }
+module.exports = {
+  ConfigBuiltinPlugin,
+  isYamlFile,
+  parseFieldInput,
+  buildFieldRows,
+}

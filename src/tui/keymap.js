@@ -1,19 +1,20 @@
 const { computeScope } = require('./state')
 const { isPluginRelevant } = require('./plugins')
 const { buildScopeItems } = require('./panes/agentsPicker')
+const { THINKING_CHOICES } = require('./panes/overlays')
 
 const formatStroke = (payload = {}) => {
   const mods = []
   if (payload.ctrl) mods.push('ctrl')
   if (payload.alt) mods.push('alt')
+  const key = String(payload.key || '').toLowerCase()
   if (
     payload.shift &&
-    (String(payload.key || '').length > 1 || payload.ctrl || payload.alt)
+    (key.length > 1 || /^[a-z]$/.test(key) || payload.ctrl || payload.alt)
   ) {
     mods.push('shift')
   }
   mods.sort()
-  const key = String(payload.key || '').toLowerCase()
   return [...mods, key].join('+')
 }
 
@@ -31,12 +32,18 @@ const buildCoreActions = ({
   pluginsRef,
   setFocus,
   openAgentsModal,
+  openCreateAgentOverlay,
 }) => [
   {
     id: 'core.agents.modal',
     title: 'Open Agents & Profiles Switcher',
     defaultKey: 'a',
     run: () => openAgentsModal?.(),
+  },
+  {
+    id: 'core.agent.create',
+    title: 'New Agent',
+    run: () => openCreateAgentOverlay?.(),
   },
   {
     id: 'core.rail.toggle',
@@ -142,6 +149,7 @@ const KeyRouter = ({
   runtime,
   getPlugins,
   getActions,
+  getCtx,
   keybindings = {},
   setFocus,
   redraw,
@@ -189,11 +197,81 @@ const KeyRouter = ({
     setFocus?.(focusIdForRing(state))
   }
 
+  const submitCreateAgent = async () => {
+    const ov = state.overlay
+    if (!ov || ov.kind !== 'createAgent') return
+    const res = await runtime.createAgent({
+      name: ov.name,
+      template: ov.templates[ov.templateIdx] || '(none)',
+      model: ov.model,
+      thinking: THINKING_CHOICES[ov.thinkingIdx] || '(inherit)',
+    })
+    if (res?.ok) {
+      closeOverlay()
+    } else {
+      ov.error = res?.error || 'Failed to create agent.'
+      redraw?.()
+    }
+  }
+
   const handleOverlayKey = (ev, stroke) => {
     if (stroke === 'escape') {
       closeOverlay()
       redraw?.()
       return true
+    }
+    if (state.overlay.kind === 'createAgent') {
+      const ov = state.overlay
+      const fields = ['name', 'template', 'model', 'thinking']
+      const curIdx = Math.max(0, fields.indexOf(ov.field))
+      const focusField = (field) => {
+        ov.field = field
+        if (field === 'name') setFocus?.('createAgentNameInput')
+        else if (field === 'model') setFocus?.('createAgentModelInput')
+        else setFocus?.('createAgentOverlay')
+      }
+      if (stroke === 'tab' || stroke === 'down') {
+        focusField(fields[(curIdx + 1) % fields.length])
+        redraw?.()
+        return true
+      }
+      if (stroke === 'shift+tab' || stroke === 'up') {
+        focusField(fields[(curIdx - 1 + fields.length) % fields.length])
+        redraw?.()
+        return true
+      }
+      if (ov.field === 'template') {
+        if (stroke === 'right' || stroke === 'space' || stroke === 'l') {
+          ov.templateIdx = (ov.templateIdx + 1) % ov.templates.length
+          redraw?.()
+          return true
+        }
+        if (stroke === 'left' || stroke === 'h') {
+          ov.templateIdx =
+            (ov.templateIdx - 1 + ov.templates.length) % ov.templates.length
+          redraw?.()
+          return true
+        }
+      }
+      if (ov.field === 'thinking') {
+        if (stroke === 'right' || stroke === 'space' || stroke === 'l') {
+          ov.thinkingIdx = (ov.thinkingIdx + 1) % THINKING_CHOICES.length
+          redraw?.()
+          return true
+        }
+        if (stroke === 'left' || stroke === 'h') {
+          ov.thinkingIdx =
+            (ov.thinkingIdx - 1 + THINKING_CHOICES.length) %
+            THINKING_CHOICES.length
+          redraw?.()
+          return true
+        }
+      }
+      if (stroke === 'enter') {
+        submitCreateAgent()
+        return true
+      }
+      return false
     }
     if (state.overlay.kind === 'help') {
       if (stroke === '?' || stroke === '/' || stroke === 'q') {
@@ -271,6 +349,23 @@ const KeyRouter = ({
       if (current) activatePickerItem(current)
       return true
     }
+    if (stroke === 'n') {
+      runActionById('core.agent.create')
+      return true
+    }
+    if (stroke === 'd' || stroke === 'delete') {
+      if (current?.kind === 'agent') {
+        state.overlay = {
+          kind: 'confirm',
+          returnRing: state.focusRing,
+          prompt: `Permanently remove agent '${current.agent.slug}' (config + home dir)?`,
+          resolve: (ok) => {
+            if (ok) runtime.removeAgent(current.agent.slug, { purge: true })
+          },
+        }
+      }
+      return true
+    }
     if (stroke === 'r' && current?.kind === 'agent') {
       runtime.toggleAgentRun(current.agent.slug)
       return true
@@ -312,10 +407,18 @@ const KeyRouter = ({
       return
     }
 
-    // EDIT mode (composer or quick-follow input)
+    // EDIT mode (composer, quick-follow, or plugin inline field input)
     if (state.mode === 'edit' || state.focusRing === 'edit') {
       if (stroke === 'escape') {
-        if (state.quickFollowTarget) {
+        if (state.onCancelEdit) {
+          try {
+            state.onCancelEdit()
+          } catch {}
+          state.onCancelEdit = null
+          state.mode = 'nav'
+          state.focusRing = 'main'
+          setFocus?.('mainPane')
+        } else if (state.quickFollowTarget) {
           state.quickFollowTarget = null
           state.quickFollowText = ''
           state.mode = 'nav'
@@ -338,6 +441,77 @@ const KeyRouter = ({
         return
       }
       return
+    }
+
+    // Keyboard highlight / selection mode (Shift+V)
+    if (state.selectMode) {
+      const ctxPtr = getCtx?.()
+      const exitSelectMode = ({ clear = false } = {}) => {
+        if (clear) {
+          ctxPtr?.cancelPointer?.()
+          ctxPtr?.clearSelection?.()
+        }
+        ctxPtr?.setVirtualCursor?.({ visible: false })
+        state.selectMode = false
+        state.selectAnchored = false
+        state.selectRect = false
+      }
+
+      if (stroke === 'escape' || stroke === 'shift+v' || stroke === 'q') {
+        exitSelectMode({ clear: true })
+        ev.preventDefault?.()
+        ev.stopPropagation?.()
+        redraw?.()
+        return
+      }
+      if (stroke === 'h' || stroke === 'left') {
+        ctxPtr?.moveVirtualCursor?.(-1, 0)
+      } else if (stroke === 'j' || stroke === 'down') {
+        ctxPtr?.moveVirtualCursor?.(0, 1)
+      } else if (stroke === 'k' || stroke === 'up') {
+        ctxPtr?.moveVirtualCursor?.(0, -1)
+      } else if (stroke === 'l' || stroke === 'right') {
+        ctxPtr?.moveVirtualCursor?.(1, 0)
+      } else if (stroke === 'm') {
+        state.selectRect = !state.selectRect
+        ctxPtr?.setSelectionMode?.(state.selectRect ? 'rect' : 'flow')
+      } else if (stroke === 'space') {
+        const cur = ctxPtr?.getVirtualCursor?.() || { x: 0, y: 0 }
+        if (!state.selectAnchored) {
+          ctxPtr?.pointerDown?.({ x: cur.x, y: cur.y, source: 'keyboard' })
+          state.selectAnchored = true
+        } else {
+          ctxPtr?.pointerUp?.({ x: cur.x, y: cur.y, source: 'keyboard' })
+          exitSelectMode({ clear: false })
+        }
+      } else if (stroke === 'enter' || stroke === 'y') {
+        const cur = ctxPtr?.getVirtualCursor?.() || { x: 0, y: 0 }
+        if (state.selectAnchored) {
+          ctxPtr?.pointerUp?.({ x: cur.x, y: cur.y, source: 'keyboard' })
+        } else if (ctxPtr?.getSelection?.()) {
+          ctxPtr?.copySelection?.({ source: 'keyboard' })
+        }
+        exitSelectMode({ clear: false })
+      }
+      ev.preventDefault?.()
+      ev.stopPropagation?.()
+      redraw?.()
+      return
+    }
+
+    if (stroke === 'shift+v') {
+      const ctxPtr = getCtx?.()
+      if (ctxPtr?.setVirtualCursor) {
+        state.selectMode = true
+        state.selectAnchored = false
+        state.selectRect = false
+        ctxPtr.setSelectionMode?.('flow')
+        ctxPtr.setVirtualCursor({ visible: true, clampToFocus: true })
+        ev.preventDefault?.()
+        ev.stopPropagation?.()
+        redraw?.()
+        return
+      }
     }
 
     // Active `a` modal intercepts navigation first
@@ -508,16 +682,6 @@ const KeyRouter = ({
 
     // Ring 2: Main Panel
     if (state.focusRing === 'main') {
-      if (stroke === 'escape' || stroke === 'h' || stroke === 'left') {
-        state.railOpen = true
-        state.focusRing = 'menu'
-        setFocus?.('menuPane')
-        ev.preventDefault?.()
-        ev.stopPropagation?.()
-        redraw?.()
-        return
-      }
-
       const activePlugin =
         relevantPlugins.find((p) => p.id === state.activeItemId) ||
         relevantPlugins[0]
@@ -544,6 +708,16 @@ const KeyRouter = ({
           redraw?.()
           return
         }
+      }
+
+      if (stroke === 'escape' || stroke === 'h' || stroke === 'left') {
+        state.railOpen = true
+        state.focusRing = 'menu'
+        setFocus?.('menuPane')
+        ev.preventDefault?.()
+        ev.stopPropagation?.()
+        redraw?.()
+        return
       }
 
       const pluginAction = actions.find(
@@ -579,6 +753,7 @@ const KeyRouter = ({
     runActionById,
     activatePickerItem,
     closeModalAndRestore,
+    submitCreateAgent,
   }
 }
 

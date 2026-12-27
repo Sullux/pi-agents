@@ -115,10 +115,10 @@
   dependencies:
     "@sullux/markdown-compiler" "^2.0.5"
 
-"@sullux/tui@^1.1.0":
-  version "1.1.0"
-  resolved "https://registry.yarnpkg.com/@sullux/tui/-/tui-1.1.0.tgz#e5397f91713411ce0f3ec5ad704240844950a043"
-  integrity sha512-6A9rA/U96tSG9a1omc7blwrnef7OhXs1HZz2uEKxz6/qCH1cENZL6bjpOvoq+L7Z8Nu236mmQGzfdxaXBItotg==
+"@sullux/tui@^1.2.0":
+  version "1.2.0"
+  resolved "https://registry.yarnpkg.com/@sullux/tui/-/tui-1.2.0.tgz#4a8475d0eea56dfb06e746c1332c9c8042835362"
+  integrity sha512-N3mm+A3TZYnmE9kkeDmFh5TTCc+aLdR2KgSIj9BZORgvDOGJhKohMHhhhjG9R95osLpmZT+/JOJiAeqmoNPP8A==
   dependencies:
     js-yaml "^4.1.0"
 

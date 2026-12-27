@@ -3,10 +3,14 @@ const path = require('node:path')
 const YAML = require('yaml')
 const { scanSkillDir } = require('../cli/skillsScan')
 
+const resolveProfileRoot = (loader) =>
+  loader?.profileRoot ||
+  loader?.activeProfile?.path ||
+  loader?.agentsRoot ||
+  null
+
 const resolveTuiConfigPath = ({ loader, homeDir }) => {
-  const profileRoot =
-    loader?.profileRoot ||
-    (loader?.agentsRoot ? path.dirname(path.dirname(loader.agentsRoot)) : null)
+  const profileRoot = resolveProfileRoot(loader)
   if (profileRoot) {
     return path.join(profileRoot, '.page', 'tui', 'config.yaml')
   }
@@ -69,9 +73,7 @@ const discoverSkillPluginEntries = ({
   repoRoot = path.resolve(__dirname, '../..'),
   fs = defaultFs,
 } = {}) => {
-  const profileRoot =
-    loader?.profileRoot ||
-    (loader?.agentsRoot ? path.dirname(path.dirname(loader.agentsRoot)) : null)
+  const profileRoot = resolveProfileRoot(loader)
   const searchDirs = [
     profileRoot ? path.join(profileRoot, '.agents', 'skills') : null,
     homeDir ? path.join(homeDir, '.agents', 'skills') : null,
@@ -204,6 +206,7 @@ const isPluginRelevant = (plugin, scope) => {
 }
 
 module.exports = {
+  resolveProfileRoot,
   resolveTuiConfigPath,
   loadTuiConfig,
   discoverSkillPluginEntries,

@@ -5,7 +5,11 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { createPageTui } = require('../../src/tui')
-const { loadTuiConfig, loadSkillPlugins } = require('../../src/tui/plugins')
+const {
+  loadTuiConfig,
+  loadSkillPlugins,
+  resolveProfileRoot,
+} = require('../../src/tui/plugins')
 const {
   resolveEditorCommand,
   openInEditorAsync,
@@ -101,6 +105,15 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       assert.equal(ids.includes('timer'), false)
       assert.equal(ids[0], 'telegram')
       assert.equal(ids[1], 'events')
+
+      // Real ConfigLoader shape has activeProfile.path / agentsRoot === profileRoot (no .profileRoot prop)
+      assert.equal(
+        resolveProfileRoot({
+          activeProfile: { path: profileRoot },
+          agentsRoot: profileRoot,
+        }),
+        profileRoot,
+      )
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
@@ -297,6 +310,19 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       stdin.emit('data', 'j')
       assert.equal(tui.state.toast, null)
 
+      // Config plugin renders cleanly for both profile & agent scopes (uses resolveComputedContextFiles)
+      const cfgPlugin = tui.plugins.find((p) => p.id === 'config')
+      assert.ok(cfgPlugin)
+      const cfgView = cfgPlugin.renderMain({
+        width: 80,
+        height: 24,
+        scope: tui.host.getScope(),
+      })
+      assert.equal(cfgView.type, 'layout')
+      const files = tui.runtime.listScopeConfigFiles(tui.host.getScope())
+      assert.ok(files.some((f) => f.label === 'profile.yaml'))
+      assert.ok(files.some((f) => f.layer === 'AGENTS.md'))
+
       // Test `b` rail toggle and `v` split stage
       stdin.emit('data', 'b')
       assert.equal(tui.state.railOpen, false)
@@ -304,6 +330,227 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       assert.equal(tui.state.railOpen, true)
       stdin.emit('data', 'v')
       assert.equal(tui.state.splitStage, true)
+    } finally {
+      await tui.stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('creates (`n`) and removes (`d`) agents from Agents & Profiles and defaults events daemon scriptPath', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tui-crud-'))
+    const profileRoot = path.join(tmp, 'work')
+    const tplDir = path.join(tmp, 'templates')
+    fs.mkdirSync(profileRoot, { recursive: true })
+    fs.mkdirSync(tplDir, { recursive: true })
+    fs.writeFileSync(path.join(tplDir, 'assistant.yaml'), 'model: gpt-5\n')
+
+    const { AgentConfig } = require('../../src/config/agent')
+    const agentCfg = AgentConfig({ agentsRoot: profileRoot })
+    const loader = {
+      profileRoot,
+      agentsRoot: profileRoot,
+      activeProfileName: 'work',
+      activeProfile: { path: profileRoot },
+      agent: agentCfg,
+      getTemplateSearchDirs: () => [tplDir],
+      resolveAgentSettings: (slug) => ({
+        resolved: {
+          home: path.join(profileRoot, slug),
+          model: agentCfg.load(slug)?.model || 'gpt-5',
+          thinking: agentCfg.load(slug)?.thinking || 'off',
+        },
+        provenance: {},
+      }),
+    }
+
+    const { stdin, stdout } = createMockStreams()
+    const tui = createPageTui({
+      loader,
+      tracker: { listSessions: () => [] },
+      contextManager: { list: () => ({ active: null, contexts: [] }) },
+      homeDir: tmp,
+      repoRoot: path.resolve(__dirname, '../..'),
+      stdin,
+      stdout,
+    })
+
+    try {
+      await tui.start({ poll: false })
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(tui.state.agents.length, 0)
+
+      // Press `n` -> opens createAgent overlay
+      stdin.emit('data', 'n')
+      assert.equal(tui.state.overlay?.kind, 'createAgent')
+      assert.equal(tui.state.mode, 'edit')
+      await new Promise((r) => setImmediate(r))
+
+      // Type name, Tab to template (defaults to 'assistant'), Tab to model, Tab to thinking, Space to 'off', Enter to create
+      stdin.emit('data', 'Beta Ops')
+      stdin.emit('data', '\t')
+      assert.equal(tui.state.overlay.field, 'template')
+      stdin.emit('data', '\t')
+      assert.equal(tui.state.overlay.field, 'model')
+      stdin.emit('data', '\t')
+      assert.equal(tui.state.overlay.field, 'thinking')
+      stdin.emit('data', ' ')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 40))
+
+      assert.equal(tui.state.overlay, null)
+      assert.equal(tui.state.agents.length, 1)
+      assert.equal(tui.state.agents[0].slug, 'beta-ops')
+      assert.equal(tui.state.pickerCursor, 1)
+      assert.equal(agentCfg.load('beta-ops')?.template, 'assistant')
+      assert.equal(agentCfg.load('beta-ops')?.thinking, 'off')
+
+      // Press `d` -> confirm -> `y` -> removes config
+      stdin.emit('data', 'd')
+      assert.equal(tui.state.overlay?.kind, 'confirm')
+      stdin.emit('data', 'y')
+      await new Promise((r) => setTimeout(r, 40))
+      assert.equal(tui.state.overlay, null)
+      assert.equal(tui.state.agents.length, 0)
+
+      // Verify startDaemonBackground defaults scriptPath to skills/events/scripts/events.js
+      const {
+        startDaemonBackground,
+      } = require('../../skills/events/lib/daemonManager')
+      const { loadEventsConfig } = require('../../skills/events/lib/config')
+      const cfg = loadEventsConfig({
+        dirFlag: path.join(profileRoot, '.page', 'events'),
+      })
+      let spawnedArgs = null
+      await assert.rejects(
+        () =>
+          startDaemonBackground({
+            config: cfg,
+            timeoutMs: 80,
+            spawnImpl: (_bin, args) => {
+              spawnedArgs = args
+              return { unref: () => {} }
+            },
+          }),
+        /Timed out/,
+      )
+      assert.ok(
+        spawnedArgs[0].endsWith(
+          path.join('skills', 'events', 'scripts', 'events.js'),
+        ),
+      )
+    } finally {
+      await tui.stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('suspends TUI for terminal editors (`nano`), edits YAML fields inline in Config, and supports Shift+V + onCopy toast', async () => {
+    const { openInEditorAsync } = require('../../src/tui/editor')
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tui-cfg-'))
+    const profileRoot = path.join(tmp, 'work')
+    fs.mkdirSync(path.join(profileRoot, '.page'), { recursive: true })
+    const profileYaml = path.join(profileRoot, '.page', 'profile.yaml')
+    fs.writeFileSync(profileYaml, 'model: claude-sonnet-4\n')
+
+    // 1. Terminal editor suspends; GUI editor spawns detached
+    let suspended = false
+    let syncCmd = null
+    const termRes = openInEditorAsync({
+      filePath: profileYaml,
+      env: { EDITOR: 'nano' },
+      suspendTui: (fn) => {
+        suspended = true
+        return fn()
+      },
+      spawnSyncImpl: (bin, args, opts) => {
+        syncCmd = { bin, args, stdio: opts.stdio }
+        return { status: 0 }
+      },
+    })
+    assert.equal(suspended, true)
+    assert.equal(termRes.ok, true)
+    assert.equal(termRes.mode, 'terminal')
+    assert.equal(syncCmd.bin, 'nano')
+    assert.equal(syncCmd.stdio, 'inherit')
+
+    let detachedBin = null
+    const guiRes = openInEditorAsync({
+      filePath: profileYaml,
+      editorConfig: 'zed %1',
+      spawnImpl: (bin) => {
+        detachedBin = bin
+        return { pid: 123, unref: () => {} }
+      },
+    })
+    assert.equal(guiRes.mode, 'detached')
+    assert.equal(detachedBin, 'zed')
+
+    // 2. Inline Config YAML field editing + Shift+V highlight mode
+    const loader = {
+      profileRoot,
+      agentsRoot: profileRoot,
+      activeProfileName: 'work',
+      activeProfile: { path: profileRoot },
+      profile: { getProfileYamlPath: () => profileYaml },
+      agent: { listEntries: () => [] },
+      getTemplateSearchDirs: () => [],
+      resolveAgentSettings: () => ({ resolved: {}, provenance: {} }),
+    }
+    const { stdin, stdout } = createMockStreams()
+    const tui = createPageTui({
+      loader,
+      tracker: { listSessions: () => [] },
+      contextManager: { list: () => ({ active: null, contexts: [] }) },
+      homeDir: tmp,
+      repoRoot: path.resolve(__dirname, '../..'),
+      stdin,
+      stdout,
+    })
+
+    try {
+      await tui.start({ poll: false })
+      await new Promise((r) => setTimeout(r, 30))
+
+      // Open Global Profile -> jump to Config -> focus main
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 20))
+      const cfgIdx = tui.plugins
+        .filter((p) => p.scopes.includes('profile'))
+        .findIndex((p) => p.id === 'config')
+      assert.ok(cfgIdx >= 0)
+      for (let i = 0; i < cfgIdx; i++) stdin.emit('data', 'j')
+      stdin.emit('data', '\r')
+      assert.equal(tui.state.focusRing, 'main')
+
+      // profile.yaml is first file -> Enter enters fields -> cycle `template` (idx 0) -> down to `thinking` (idx 2) -> Space cycles 'off'
+      stdin.emit('data', '\r')
+      stdin.emit('data', 'j')
+      stdin.emit('data', 'j')
+      stdin.emit('data', ' ')
+      await new Promise((r) => setTimeout(r, 30))
+      const updatedYaml = fs.readFileSync(profileYaml, 'utf8')
+      assert.ok(updatedYaml.includes('thinking: off'))
+
+      // Press `u` to unset `thinking`
+      stdin.emit('data', 'u')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(
+        fs.readFileSync(profileYaml, 'utf8').includes('thinking:'),
+        false,
+      )
+
+      // Exit Config fields back to file list, then test Shift+V highlight mode + onCopy toast
+      stdin.emit('data', '\x1b')
+      assert.equal(tui.state.focusRing, 'main')
+      stdin.emit('data', 'V')
+      assert.equal(tui.state.selectMode, true)
+      stdin.emit('data', ' ')
+      stdin.emit('data', 'l')
+      stdin.emit('data', 'l')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(tui.state.selectMode, false)
+      assert.ok(tui.state.toast?.text.includes('Selection copied to clipboard'))
     } finally {
       await tui.stop()
       fs.rmSync(tmp, { recursive: true, force: true })

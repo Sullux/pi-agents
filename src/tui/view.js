@@ -190,21 +190,26 @@ const buildFooterBar = ({ state, plugins }) => {
   const badgeText =
     state.pendingSeq === 'g'
       ? ' g → '
-      : state.mode === 'edit'
-        ? ' EDIT '
-        : ` ${ringLabel} `
+      : state.selectMode
+        ? ` HIGHLIGHT ${state.selectRect ? 'RECT' : 'FLOW'} `
+        : state.mode === 'edit'
+          ? ' EDIT '
+          : ` ${ringLabel} `
   const badgeBg =
     state.pendingSeq === 'g'
       ? THEME.seqBadgeBg
-      : state.mode === 'edit'
-        ? THEME.green
-        : THEME.navBadgeBg
+      : state.selectMode
+        ? THEME.magenta
+        : state.mode === 'edit'
+          ? THEME.green
+          : THEME.navBadgeBg
 
-  let hintText =
-    state.mode === 'edit'
-      ? ' Esc: main │ Enter: send │ Ctrl+T: follow/steer │ Ctrl+P: palette │ Ctrl+/: help'
+  let hintText = state.selectMode
+    ? ` h/j/k/l move │ Space ${state.selectAnchored ? 'finish & copy' : 'anchor'} │ m flow/rect │ Enter copy │ Esc cancel`
+    : state.mode === 'edit'
+      ? ' Esc: cancel/main │ Enter: send/save │ Ctrl+T: follow/steer │ Ctrl+P: palette │ Ctrl+/: help'
       : state.focusRing === 'agents' || state.agentsModalOpen
-        ? ' j/k move │ Space/Enter open │ r start/stop │ x interrupt │ f follow │ Esc close'
+        ? ' j/k move │ Enter open │ n new │ r start/stop │ x int │ f follow │ d remove'
         : state.focusRing === 'menu'
           ? ' j/k preview │ Space/Enter focus main │ a agents │ Esc back to agents'
           : ' j/k scroll │ i write │ Esc menu │ a agents │ g→ goto │ : palette │ / help'
@@ -371,7 +376,14 @@ const buildRootView =
         })
       : null
 
-    const overlay = renderOverlay({ state, actions, plugins, redraw, setFocus })
+    const overlay = renderOverlay({
+      state,
+      actions,
+      plugins,
+      onSubmitCreateAgent: () => keyRouter.submitCreateAgent(),
+      redraw,
+      setFocus,
+    })
 
     return {
       type: 'canvas',

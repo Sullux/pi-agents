@@ -1,4 +1,7 @@
 const { THEME, paneBorderStyle } = require('../theme')
+const { toSlug } = require('../../slug')
+
+const THINKING_CHOICES = ['(inherit)', 'off', 'low', 'medium', 'high']
 
 const renderHelpOverlay = ({ actions = [], plugins = [] }) => {
   const rows = [
@@ -10,9 +13,13 @@ const renderHelpOverlay = ({ actions = [], plugins = [] }) => {
     ['v', 'Toggle split-stage (Live + secondary plugin)'],
     ['i', 'Write to agent in Live composer (EDIT mode)'],
     ['m / Ctrl+T', 'Toggle composer mode (follow / steer)'],
-    ['r / x / f', 'In Agents list: start/stop, interrupt, or quick-follow'],
+    [
+      'n / r / x / f / d',
+      'In Agents list: new, start/stop, interrupt, follow, remove',
+    ],
     ['Ctrl+X', 'Interrupt active agent turn'],
     ['J / K, G / g g', 'Scroll stage / pin bottom / jump top'],
+    ['Shift+V', 'Keyboard highlight mode (h/j/k/l, Space, m, Enter)'],
     [': / Ctrl+P', 'Open Action Palette'],
     ['/ / Ctrl+/', 'Toggle this Help overlay'],
     ...plugins
@@ -55,7 +62,7 @@ const renderHelpOverlay = ({ actions = [], plugins = [] }) => {
                   inner: [
                     {
                       type: 'text',
-                      text: key.padEnd(18),
+                      text: key.padEnd(20),
                       fg: THEME.yellow,
                       bold: true,
                     },
@@ -165,12 +172,207 @@ const renderPaletteOverlay = ({ state, actions = [], redraw, setFocus }) => {
   }
 }
 
+const renderCreateAgentOverlay = ({
+  state,
+  onSubmitCreate,
+  redraw,
+  setFocus,
+}) => {
+  const ov = state.overlay
+  const slugPreview = ov.name.trim() ? toSlug(ov.name.trim()) : '(slug)'
+  const tpl = ov.templates[ov.templateIdx] || '(none)'
+  const thinking = THINKING_CHOICES[ov.thinkingIdx] || '(inherit)'
+
+  const pickField = (field, focusId) => {
+    ov.field = field
+    setFocus?.(focusId || 'createAgentOverlay')
+    redraw?.()
+  }
+
+  return {
+    type: 'border',
+    id: 'createAgentOverlay',
+    focusable: true,
+    ...paneBorderStyle(true, true),
+    bg: THEME.cardBg,
+    width: '72%',
+    height: 15,
+    padding: [1, 1, 1, 1],
+    inner: [
+      {
+        type: 'layout',
+        direction: 'vertical',
+        height: 'fill',
+        bg: THEME.cardBg,
+        inner: [
+          {
+            type: 'text',
+            text: 'New Agent   [Tab: field] [←/→: cycle] [Enter: create] [Esc: cancel]',
+            fg: THEME.accent,
+            bold: true,
+          },
+          { type: 'text', text: '', height: 1, bg: THEME.cardBg },
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            bg: ov.field === 'name' ? THEME.panelBg : THEME.cardBg,
+            onClick: () => pickField('name', 'createAgentNameInput'),
+            inner: [
+              {
+                type: 'text',
+                text: `${ov.field === 'name' ? '▸ ' : '  '}Name:     `,
+                fg: ov.field === 'name' ? THEME.green : THEME.fg,
+                bold: ov.field === 'name',
+              },
+              {
+                type: 'input',
+                id: 'createAgentNameInput',
+                width: 'fill',
+                value: ov.name,
+                placeholder: 'e.g. Research Lead',
+                placeholderStyle: { fg: THEME.muted, italic: true },
+                fg: THEME.fg,
+                bg: THEME.panelBg,
+                onChange: (_ctx, { value }) => {
+                  ov.name = value
+                  ov.error = null
+                  redraw?.()
+                },
+              },
+              {
+                type: 'text',
+                text: `  -> ${slugPreview}`,
+                fg: THEME.muted,
+              },
+            ],
+          },
+          { type: 'text', text: '', height: 1, bg: THEME.cardBg },
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            bg: ov.field === 'template' ? THEME.panelBg : THEME.cardBg,
+            onClick: () => {
+              ov.field = 'template'
+              ov.templateIdx = (ov.templateIdx + 1) % ov.templates.length
+              setFocus?.('createAgentOverlay')
+              redraw?.()
+            },
+            inner: [
+              {
+                type: 'text',
+                text: `${ov.field === 'template' ? '▸ ' : '  '}Template: `,
+                fg: ov.field === 'template' ? THEME.green : THEME.fg,
+                bold: ov.field === 'template',
+              },
+              {
+                type: 'text',
+                text: `< ${tpl} >`,
+                fg: THEME.cyan,
+                bold: true,
+                width: 'fill',
+              },
+            ],
+          },
+          { type: 'text', text: '', height: 1, bg: THEME.cardBg },
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            bg: ov.field === 'model' ? THEME.panelBg : THEME.cardBg,
+            onClick: () => pickField('model', 'createAgentModelInput'),
+            inner: [
+              {
+                type: 'text',
+                text: `${ov.field === 'model' ? '▸ ' : '  '}Model:    `,
+                fg: ov.field === 'model' ? THEME.green : THEME.fg,
+                bold: ov.field === 'model',
+              },
+              {
+                type: 'input',
+                id: 'createAgentModelInput',
+                width: 'fill',
+                value: ov.model,
+                placeholder: '(inherit from template/profile)',
+                placeholderStyle: { fg: THEME.muted, italic: true },
+                fg: THEME.fg,
+                bg: THEME.panelBg,
+                onChange: (_ctx, { value }) => {
+                  ov.model = value
+                },
+              },
+            ],
+          },
+          { type: 'text', text: '', height: 1, bg: THEME.cardBg },
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            bg: ov.field === 'thinking' ? THEME.panelBg : THEME.cardBg,
+            onClick: () => {
+              ov.field = 'thinking'
+              ov.thinkingIdx = (ov.thinkingIdx + 1) % THINKING_CHOICES.length
+              setFocus?.('createAgentOverlay')
+              redraw?.()
+            },
+            inner: [
+              {
+                type: 'text',
+                text: `${ov.field === 'thinking' ? '▸ ' : '  '}Thinking: `,
+                fg: ov.field === 'thinking' ? THEME.green : THEME.fg,
+                bold: ov.field === 'thinking',
+              },
+              {
+                type: 'text',
+                text: `< ${thinking} >`,
+                fg: THEME.cyan,
+                bold: true,
+                width: 'fill',
+              },
+            ],
+          },
+          { type: 'text', text: '', height: 1, bg: THEME.cardBg },
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            bg: THEME.cardBg,
+            inner: [
+              {
+                type: 'text',
+                text: '  [Enter: Create Agent] ',
+                fg: THEME.green,
+                bold: true,
+                onClick: () => onSubmitCreate?.(),
+              },
+              {
+                type: 'text',
+                text: '  [Esc: Cancel]',
+                fg: THEME.muted,
+                onClick: () => {
+                  state.overlay = null
+                  state.mode = 'nav'
+                  redraw?.()
+                },
+              },
+              ...(ov.error
+                ? [{ type: 'text', text: `   ${ov.error}`, fg: THEME.red }]
+                : []),
+            ],
+          },
+        ],
+      },
+    ],
+  }
+}
+
 const renderConfirmOverlay = ({ state, redraw }) => ({
   type: 'border',
   ...paneBorderStyle(true),
   fg: THEME.yellow,
   bg: THEME.cardBg,
-  width: '60%',
+  width: '66%',
   height: 7,
   padding: [1, 1, 1, 1],
   inner: [
@@ -180,6 +382,7 @@ const renderConfirmOverlay = ({ state, redraw }) => ({
       inner: [
         {
           type: 'text',
+          wrap: true,
           text: state.overlay.prompt || 'Confirm action?',
           fg: THEME.fg,
           bold: true,
@@ -219,13 +422,28 @@ const renderConfirmOverlay = ({ state, redraw }) => ({
   ],
 })
 
-const renderOverlay = ({ state, actions, plugins, redraw, setFocus }) => {
+const renderOverlay = ({
+  state,
+  actions,
+  plugins,
+  onSubmitCreateAgent,
+  redraw,
+  setFocus,
+}) => {
   if (!state.overlay) return null
   if (state.overlay.kind === 'help') {
     return renderHelpOverlay({ actions, plugins })
   }
   if (state.overlay.kind === 'palette') {
     return renderPaletteOverlay({ state, actions, redraw, setFocus })
+  }
+  if (state.overlay.kind === 'createAgent') {
+    return renderCreateAgentOverlay({
+      state,
+      onSubmitCreate: onSubmitCreateAgent,
+      redraw,
+      setFocus,
+    })
   }
   if (state.overlay.kind === 'confirm') {
     return renderConfirmOverlay({ state, redraw })
@@ -234,5 +452,6 @@ const renderOverlay = ({ state, actions, plugins, redraw, setFocus }) => {
 }
 
 module.exports = {
+  THINKING_CHOICES,
   renderOverlay,
 }

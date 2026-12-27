@@ -273,19 +273,28 @@ module.exports = (host) => {
         keyContext: 'plugin:events',
         defaultKey: 's',
         run: async () => {
-          const cfg = getCfg()
-          const st = await daemonStatus({ config: cfg })
-          if (st.running) {
-            await stopDaemon({ config: cfg })
-            state.sub?.close?.()
-            state.sub = null
-            host.notify('Events daemon stopped', 'warn')
-          } else {
-            await startDaemonBackground({ config: cfg })
-            startStream()
-            host.notify('Events daemon started', 'ok')
+          try {
+            const cfg = getCfg()
+            const st = await daemonStatus({ config: cfg })
+            if (st.running) {
+              await stopDaemon({ config: cfg })
+              state.sub?.close?.()
+              state.sub = null
+              host.notify('Events daemon stopped', 'warn')
+            } else {
+              host.notify('Starting events daemon...', 'info')
+              await startDaemonBackground({
+                config: cfg,
+                scriptPath: path.resolve(__dirname, '../scripts/events.js'),
+              })
+              startStream()
+              host.notify('Events daemon started', 'ok')
+            }
+            await refresh()
+          } catch (err) {
+            state.error = err.message
+            host.notify(`Events daemon error: ${err.message}`, 'error')
           }
-          await refresh()
         },
       },
     ],

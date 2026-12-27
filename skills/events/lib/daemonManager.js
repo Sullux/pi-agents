@@ -201,9 +201,11 @@ const daemonStatus = async ({
   }
 }
 
+const DEFAULT_SCRIPT_PATH = path.resolve(__dirname, '../scripts/events.js')
+
 const startDaemonBackground = async ({
   config,
-  scriptPath,
+  scriptPath = DEFAULT_SCRIPT_PATH,
   host = null,
   port = undefined,
   token = null,
@@ -283,7 +285,7 @@ const stopDaemon = async ({
 
 const ensureDaemonReady = async ({
   config,
-  scriptPath,
+  scriptPath = DEFAULT_SCRIPT_PATH,
   fs = defaultFs,
   spawnImpl = spawn,
   clientFactory = EventsClient,
