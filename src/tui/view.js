@@ -2,32 +2,24 @@ const { THEME, paneBorderStyle } = require('./theme')
 const { computeScope } = require('./state')
 const { isPluginRelevant } = require('./plugins')
 const { buildWhichKeyHints } = require('./keymap')
-const { renderRail } = require('./panes/rail')
-const { renderSessionPane } = require('./panes/session')
-const { renderOverviewPane, renderLogsPane } = require('./panes/overview')
+const { renderAgentsPicker } = require('./panes/agentsPicker')
+const { renderMenu } = require('./panes/menu')
 const { renderOverlay } = require('./panes/overlays')
 
-const buildTopBar = ({ state, plugins, onToggleRail, setFocus, redraw }) => {
+const buildTopBar = ({
+  state,
+  onOpenAgents,
+  onToggleRail,
+  onToggleSplit,
+  onToggleHelp,
+}) => {
   const scope = computeScope(state)
-  const relevantPlugins = plugins.filter((p) => isPluginRelevant(p, scope))
   const crumbs = [
     state.profile || 'default',
-    ...(scope.agent ? [scope.agent.slug] : []),
+    scope.agent ? scope.agent.slug : 'Global Profile',
     ...(scope.context ? [scope.context.title || scope.context.slug] : []),
+    ...(state.focusRing === 'agents' ? ['Agents'] : [state.activeItemId]),
   ].join(' > ')
-
-  const tabs = [
-    {
-      id: scope.agent ? 'session' : 'overview',
-      label: scope.agent ? '[s] Session' : '[h] Overview',
-    },
-    ...(scope.agent ? [{ id: 'logs', label: '[l] Logs' }] : []),
-    ...relevantPlugins.map((p) => ({
-      id: `plugin:${p.id}`,
-      label: p.gotoKey ? `[${p.gotoKey}] ${p.name}` : p.name,
-      pluginId: p.id,
-    })),
-  ]
 
   return {
     type: 'layout',
@@ -35,11 +27,11 @@ const buildTopBar = ({ state, plugins, onToggleRail, setFocus, redraw }) => {
     height: 1,
     bg: THEME.headerBg,
     inner: [
-      ...(!state.railOpen
+      ...(state.focusRing !== 'agents' && !state.railOpen
         ? [
             {
               type: 'text',
-              text: ' [a ►]',
+              text: ' [b ► Menu]',
               fg: THEME.yellow,
               bold: true,
               onClick: () => onToggleRail?.(),
@@ -53,203 +45,154 @@ const buildTopBar = ({ state, plugins, onToggleRail, setFocus, redraw }) => {
         bold: true,
         width: 'fill',
       },
-      ...tabs.map((tab) => {
-        const active = state.activeTab === tab.id
-        return {
-          type: 'text',
-          text: ` ${tab.label} `,
-          fg: active ? THEME.bg : THEME.fg,
-          bg: active ? THEME.accent : THEME.headerBg,
-          bold: active,
-          onClick: () => {
-            state.activeTab = tab.id
-            if (tab.pluginId) state.lastPluginId = tab.pluginId
-            state.focusedPane = 'stage'
-            setFocus?.('stageFocus')
-            redraw?.()
-          },
-        }
-      }),
+      {
+        type: 'text',
+        text: ' [a Agents]',
+        fg: THEME.cyan,
+        onClick: () => onOpenAgents?.(),
+      },
       {
         type: 'text',
         text: state.splitStage ? ' [v Split●]' : ' [v Split]',
         fg: state.splitStage ? THEME.green : THEME.muted,
-        onClick: () => {
-          state.splitStage = !state.splitStage
-          redraw?.()
-        },
+        onClick: () => onToggleSplit?.(),
       },
       {
         type: 'text',
         text: ' [/ ?] ',
         fg: THEME.muted,
-        onClick: () => {
-          state.overlay =
-            state.overlay?.kind === 'help' ? null : { kind: 'help' }
-          redraw?.()
-        },
+        onClick: () => onToggleHelp?.(),
       },
     ],
   }
 }
 
-const renderPluginMainPane = ({
-  plugin,
-  state,
-  scope,
-  width,
-  height,
-  setFocus,
-  redraw,
-}) => {
+const renderPluginBody = ({ plugin, scope, width, height }) => {
   if (!plugin) {
     return {
-      type: 'border',
-      id: 'stageFocus',
-      focusable: true,
-      order: 10,
-      height: 'fill',
-      ...paneBorderStyle(state.focusedPane === 'stage'),
-      inner: [
-        {
-          type: 'text',
-          text: 'Select a plugin from the left rail or tab bar.',
-          fg: THEME.muted,
-          halign: 'center',
-          valign: 'middle',
-        },
-      ],
+      type: 'text',
+      text: 'Select a view from the left menu.',
+      fg: THEME.muted,
+      halign: 'center',
+      valign: 'middle',
     }
   }
-  let innerNode = null
   try {
-    innerNode = plugin.renderMain?.({ width, height, scope })
+    return (
+      plugin.renderMain?.({ width, height, scope }) || {
+        type: 'text',
+        text: `${plugin.name} has no main panel at scope '${scope.level}'.`,
+        fg: THEME.muted,
+      }
+    )
   } catch (err) {
-    innerNode = {
+    return {
       type: 'text',
       text: `Plugin '${plugin.id}' render error: ${err.message}`,
       fg: THEME.red,
     }
   }
-  return {
-    type: 'border',
-    id: 'stageFocus',
-    focusable: true,
-    order: 10,
-    height: 'fill',
-    clip: true,
-    ...paneBorderStyle(state.focusedPane === 'stage'),
-    onClick: () => {
-      state.focusedPane = 'stage'
-      state.mode = 'nav'
-      setFocus?.('stageFocus')
-      redraw?.()
-    },
-    inner: [
-      innerNode || {
-        type: 'text',
-        text: `${plugin.name} has no main panel at scope '${scope.level}'.`,
-        fg: THEME.muted,
-      },
-    ],
-  }
 }
 
-const buildMainStage = ({
-  state,
-  runtime,
-  plugins,
-  cols,
-  rows,
-  onSelectAgent,
-  onSelectPlugin,
-  setFocus,
-  redraw,
-}) => {
+const buildMainStage = ({ state, plugins, cols, rows, setFocus, redraw }) => {
   const scope = computeScope(state)
   const relevantPlugins = plugins.filter((p) => isPluginRelevant(p, scope))
   const stageW = Math.max(30, cols - (state.railOpen ? 30 : 0))
   const stageH = Math.max(10, rows - 2)
+  const mainFocused =
+    (state.focusRing === 'main' || state.focusRing === 'edit') &&
+    !state.agentsModalOpen
 
-  const renderPrimary = () => {
-    if (state.activeTab === 'logs') {
-      return renderLogsPane({ state, setFocus, redraw })
-    }
-    if (state.activeTab === 'session' && scope.agent) {
-      return renderSessionPane({ state, runtime, setFocus, redraw })
-    }
-    if (state.activeTab.startsWith('plugin:')) {
-      const pid = state.activeTab.slice(7)
-      const plugin = relevantPlugins.find((p) => p.id === pid)
-      return renderPluginMainPane({
-        plugin,
-        state,
-        scope,
-        width: stageW,
-        height: stageH,
-        setFocus,
-        redraw,
-      })
-    }
-    return renderOverviewPane({
-      state,
-      plugins,
-      onSelectAgent,
-      onSelectPlugin,
-      setFocus,
-      redraw,
-    })
-  }
-
-  if (!state.splitStage) return renderPrimary()
-
-  const leftPane = scope.agent
-    ? renderSessionPane({ state, runtime, setFocus, redraw })
-    : renderOverviewPane({
-        state,
-        plugins,
-        onSelectAgent,
-        onSelectPlugin,
-        setFocus,
-        redraw,
-      })
-
-  const rightPlugin =
-    relevantPlugins.find((p) => p.id === state.lastPluginId) ||
+  const activePlugin =
+    relevantPlugins.find((p) => p.id === state.activeItemId) ||
     relevantPlugins[0] ||
     null
 
-  const rightPane = rightPlugin
-    ? renderPluginMainPane({
-        plugin: rightPlugin,
-        state,
-        scope,
-        width: Math.floor(stageW / 2),
-        height: stageH,
-        setFocus,
-        redraw,
-      })
-    : renderLogsPane({ state, setFocus, redraw })
+  const wrapMain = (content) => ({
+    type: 'border',
+    id: 'mainPane',
+    focusable: true,
+    order: 10,
+    width: 'fill',
+    height: 'fill',
+    clip: true,
+    ...paneBorderStyle(mainFocused, state.focusRing === 'edit'),
+    onClick: () => {
+      state.focusRing = 'main'
+      state.mode = 'nav'
+      setFocus?.('mainPane')
+      redraw?.()
+    },
+    inner: [content],
+  })
 
-  return {
+  if (!state.splitStage || !scope.agent) {
+    return wrapMain(
+      renderPluginBody({
+        plugin: activePlugin,
+        scope,
+        width: stageW,
+        height: stageH,
+      }),
+    )
+  }
+
+  const livePlugin =
+    relevantPlugins.find((p) => p.id === 'live') || activePlugin
+  const secondaryPlugin =
+    (activePlugin?.id !== 'live' ? activePlugin : null) ||
+    relevantPlugins.find((p) => p.id === state.lastSecondaryId) ||
+    relevantPlugins.find((p) => p.id !== 'live') ||
+    null
+
+  return wrapMain({
     type: 'layout',
     direction: 'horizontal',
     width: 'fill',
     height: 'fill',
     inner: [
-      { ...leftPane, width: '50%' },
-      { ...rightPane, width: 'fill' },
+      {
+        type: 'layout',
+        direction: 'vertical',
+        width: '50%',
+        height: 'fill',
+        inner: [
+          renderPluginBody({
+            plugin: livePlugin,
+            scope,
+            width: Math.floor(stageW / 2),
+            height: stageH,
+          }),
+        ],
+      },
+      {
+        type: 'layout',
+        direction: 'vertical',
+        width: 'fill',
+        height: 'fill',
+        inner: [
+          renderPluginBody({
+            plugin: secondaryPlugin,
+            scope,
+            width: Math.floor(stageW / 2),
+            height: stageH,
+          }),
+        ],
+      },
     ],
-  }
+  })
 }
 
 const buildFooterBar = ({ state, plugins }) => {
+  const ringLabel = state.agentsModalOpen
+    ? 'AGENTS'
+    : state.focusRing.toUpperCase()
   const badgeText =
     state.pendingSeq === 'g'
       ? ' g → '
       : state.mode === 'edit'
         ? ' EDIT '
-        : ' NAV '
+        : ` ${ringLabel} `
   const badgeBg =
     state.pendingSeq === 'g'
       ? THEME.seqBadgeBg
@@ -259,8 +202,12 @@ const buildFooterBar = ({ state, plugins }) => {
 
   let hintText =
     state.mode === 'edit'
-      ? ' Esc: nav │ Enter: send │ Ctrl+T: follow/steer │ Ctrl+P: palette │ Ctrl+/: help'
-      : ' j/k move │ h/l pane │ Space/Enter act │ i write │ g→ goto │ : palette │ / help'
+      ? ' Esc: main │ Enter: send │ Ctrl+T: follow/steer │ Ctrl+P: palette │ Ctrl+/: help'
+      : state.focusRing === 'agents' || state.agentsModalOpen
+        ? ' j/k move │ Space/Enter open │ r start/stop │ x interrupt │ f follow │ Esc close'
+        : state.focusRing === 'menu'
+          ? ' j/k preview │ Space/Enter focus main │ a agents │ Esc back to agents'
+          : ' j/k scroll │ i write │ Esc menu │ a agents │ g→ goto │ : palette │ / help'
 
   if (state.pendingSeq === 'g') {
     hintText = buildWhichKeyHints({ state, plugins })
@@ -313,14 +260,15 @@ const buildFooterBar = ({ state, plugins }) => {
 const buildRootView =
   ({
     state,
+    loader,
     runtime,
     getPlugins,
     getActions,
     keyRouter,
+    onOpenAgents,
     onToggleRail,
-    onSelectAgent,
-    onSelectContext,
-    onSelectPlugin,
+    onToggleSplit,
+    onToggleHelp,
     setFocus,
     redraw,
     stdout,
@@ -331,6 +279,61 @@ const buildRootView =
     const plugins = getPlugins?.() || []
     const actions = getActions?.() || []
 
+    const workspaceBody =
+      state.focusRing === 'agents'
+        ? renderAgentsPicker({
+            state,
+            loader,
+            plugins,
+            isModal: false,
+            onSelectItem: (item) => keyRouter.activatePickerItem(item),
+            onSubmitQuickFollow: (target, msg) =>
+              runtime.dispatchAgent({
+                agent: target,
+                op: 'follow',
+                message: msg,
+              }),
+            setFocus,
+            redraw,
+          })
+        : {
+            type: 'layout',
+            direction: 'horizontal',
+            width: 'fill',
+            height: 'fill',
+            inner: [
+              renderMenu({
+                state,
+                plugins,
+                onHighlightItem: (plugin) => {
+                  state.activeItemId = plugin.id
+                  if (plugin.id !== 'live' && plugin.id !== 'overview') {
+                    state.lastSecondaryId = plugin.id
+                  }
+                  state.focusRing = 'menu'
+                  setFocus?.('menuPane')
+                  redraw?.()
+                },
+                onEnterItem: (plugin) => {
+                  state.activeItemId = plugin.id
+                  state.focusRing = 'main'
+                  setFocus?.('mainPane')
+                  redraw?.()
+                },
+                onOpenAgents,
+                onToggleRail,
+              }),
+              buildMainStage({
+                state,
+                plugins,
+                cols,
+                rows,
+                setFocus,
+                redraw,
+              }),
+            ],
+          }
+
     const shell = {
       type: 'layout',
       direction: 'vertical',
@@ -338,38 +341,35 @@ const buildRootView =
       height: 'fill',
       bg: THEME.bg,
       inner: [
-        buildTopBar({ state, plugins, onToggleRail, setFocus, redraw }),
-        {
-          type: 'layout',
-          direction: 'horizontal',
-          width: 'fill',
-          height: 'fill',
-          inner: [
-            renderRail({
-              state,
-              plugins,
-              onSelectAgent,
-              onSelectContext,
-              onSelectPlugin,
-              onToggleRail,
-              setFocus,
-            }),
-            buildMainStage({
-              state,
-              runtime,
-              plugins,
-              cols,
-              rows,
-              onSelectAgent,
-              onSelectPlugin,
-              setFocus,
-              redraw,
-            }),
-          ],
-        },
+        buildTopBar({
+          state,
+          onOpenAgents,
+          onToggleRail,
+          onToggleSplit,
+          onToggleHelp,
+        }),
+        workspaceBody,
         buildFooterBar({ state, plugins }),
       ],
     }
+
+    const agentsModal = state.agentsModalOpen
+      ? renderAgentsPicker({
+          state,
+          loader,
+          plugins,
+          isModal: true,
+          onSelectItem: (item) => keyRouter.activatePickerItem(item),
+          onSubmitQuickFollow: (target, msg) =>
+            runtime.dispatchAgent({
+              agent: target,
+              op: 'follow',
+              message: msg,
+            }),
+          setFocus,
+          redraw,
+        })
+      : null
 
     const overlay = renderOverlay({ state, actions, plugins, redraw, setFocus })
 
@@ -378,9 +378,17 @@ const buildRootView =
       width: 'fill',
       height: 'fill',
       bg: THEME.bg,
-      onKeyPreview: (ctx, ev) => keyRouter?.handleKeyPreview(ctx, ev),
       inner: [
         { ...shell, x: 0, y: 0, width: '100%', height: '100%' },
+        ...(agentsModal
+          ? [
+              {
+                ...agentsModal,
+                x: Math.max(1, Math.floor(cols * 0.04)),
+                y: Math.max(1, Math.floor(rows * 0.07)),
+              },
+            ]
+          : []),
         ...(overlay
           ? [
               {

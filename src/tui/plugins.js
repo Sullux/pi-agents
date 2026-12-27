@@ -16,12 +16,19 @@ const resolveTuiConfigPath = ({ loader, homeDir }) => {
 const loadTuiConfig = ({ loader, homeDir, fs = defaultFs } = {}) => {
   const configPath = resolveTuiConfigPath({ loader, homeDir })
   if (!configPath || !fs.existsSync || !fs.existsSync(configPath)) {
-    return { configPath, disabled: [], order: [], keybindings: {} }
+    return {
+      configPath,
+      editor: null,
+      disabled: [],
+      order: [],
+      keybindings: {},
+    }
   }
   try {
     const raw = YAML.parse(fs.readFileSync(configPath, 'utf8')) || {}
     return {
       configPath,
+      editor: raw.editor ? String(raw.editor) : null,
       disabled: Array.isArray(raw.disabled) ? raw.disabled.map(String) : [],
       order: Array.isArray(raw.order) ? raw.order.map(String) : [],
       keybindings:
@@ -30,7 +37,13 @@ const loadTuiConfig = ({ loader, homeDir, fs = defaultFs } = {}) => {
           : {},
     }
   } catch {
-    return { configPath, disabled: [], order: [], keybindings: {} }
+    return {
+      configPath,
+      editor: null,
+      disabled: [],
+      order: [],
+      keybindings: {},
+    }
   }
 }
 
@@ -82,9 +95,40 @@ const discoverSkillPluginEntries = ({
   return Array.from(seen.values())
 }
 
+const normalizePluginInstance = (instance, fallbackId, fallbackName) => ({
+  id: instance.id || fallbackId,
+  name: instance.name || fallbackName,
+  icon: instance.icon || { text: '◆ ' },
+  gotoKey: instance.gotoKey || null,
+  scopes: Array.isArray(instance.scopes)
+    ? instance.scopes
+    : ['profile', 'agent', 'context'],
+  isBuiltin: Boolean(instance.isBuiltin),
+  isRelevant:
+    typeof instance.isRelevant === 'function'
+      ? instance.isRelevant
+      : () => true,
+  renderBadge:
+    typeof instance.renderBadge === 'function' ? instance.renderBadge : null,
+  renderMain:
+    typeof instance.renderMain === 'function' ? instance.renderMain : null,
+  actions: Array.isArray(instance.actions) ? instance.actions : [],
+  onScopeChange:
+    typeof instance.onScopeChange === 'function'
+      ? instance.onScopeChange
+      : null,
+  onKey: typeof instance.onKey === 'function' ? instance.onKey : null,
+  onEnterMain:
+    typeof instance.onEnterMain === 'function' ? instance.onEnterMain : null,
+  onMount: typeof instance.onMount === 'function' ? instance.onMount : null,
+  onUnmount:
+    typeof instance.onUnmount === 'function' ? instance.onUnmount : null,
+})
+
 const loadSkillPlugins = ({
   host,
   tuiConfig,
+  builtinFactories = [],
   loader,
   homeDir,
   repoRoot,
@@ -102,6 +146,24 @@ const loadSkillPlugins = ({
   const plugins = []
   const errors = []
 
+  for (const factory of builtinFactories) {
+    try {
+      const instance = factory(host)
+      if (instance && !disabledSet.has(instance.id)) {
+        plugins.push(
+          normalizePluginInstance(
+            { ...instance, isBuiltin: true },
+            instance.id,
+            instance.name,
+          ),
+        )
+      }
+    } catch (err) {
+      errors.push({ skill: 'builtin', error: err.message })
+    }
+  }
+
+  const skillPlugins = []
   for (const entry of entries) {
     if (disabledSet.has(entry.name)) continue
     try {
@@ -111,43 +173,15 @@ const loadSkillPlugins = ({
       if (typeof factory !== 'function') continue
       const instance = factory({ ...host, skillDir: entry.skillDir })
       if (!instance || typeof instance !== 'object') continue
-      plugins.push({
-        id: instance.id || entry.name,
-        name: instance.name || entry.name,
-        icon: instance.icon || { text: '◆ ' },
-        gotoKey: instance.gotoKey || null,
-        scopes: Array.isArray(instance.scopes)
-          ? instance.scopes
-          : ['profile', 'agent', 'context'],
-        isRelevant:
-          typeof instance.isRelevant === 'function'
-            ? instance.isRelevant
-            : () => true,
-        renderBadge:
-          typeof instance.renderBadge === 'function'
-            ? instance.renderBadge
-            : null,
-        renderMain:
-          typeof instance.renderMain === 'function'
-            ? instance.renderMain
-            : null,
-        actions: Array.isArray(instance.actions) ? instance.actions : [],
-        onScopeChange:
-          typeof instance.onScopeChange === 'function'
-            ? instance.onScopeChange
-            : null,
-        onKey: typeof instance.onKey === 'function' ? instance.onKey : null,
-        onMount:
-          typeof instance.onMount === 'function' ? instance.onMount : null,
-        onUnmount:
-          typeof instance.onUnmount === 'function' ? instance.onUnmount : null,
-      })
+      skillPlugins.push(
+        normalizePluginInstance(instance, entry.name, entry.name),
+      )
     } catch (err) {
       errors.push({ skill: entry.name, error: err.message })
     }
   }
 
-  plugins.sort((a, b) => {
+  skillPlugins.sort((a, b) => {
     const ia = orderList.indexOf(a.id)
     const ib = orderList.indexOf(b.id)
     if (ia !== -1 || ib !== -1) {
@@ -156,7 +190,7 @@ const loadSkillPlugins = ({
     return a.name.localeCompare(b.name)
   })
 
-  return { plugins, errors }
+  return { plugins: [...plugins, ...skillPlugins], errors }
 }
 
 const isPluginRelevant = (plugin, scope) => {

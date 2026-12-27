@@ -20,6 +20,28 @@ const THEME = {
   seqBadgeBg: '#9ece6a',
 }
 
+const DOUBLE_BORDER = {
+  tl: '╔',
+  tr: '╗',
+  bl: '╚',
+  br: '╝',
+  tc: '═',
+  bc: '═',
+  lc: '║',
+  rc: '║',
+}
+
+const ROUNDED_BORDER = {
+  tl: '╭',
+  tr: '╮',
+  bl: '╰',
+  br: '╯',
+  tc: '─',
+  bc: '─',
+  lc: '│',
+  rc: '│',
+}
+
 const detectCapabilities = (env = process.env) => {
   const term = String(env.TERM || '').toLowerCase()
   const termProg = String(env.TERM_PROGRAM || '').toLowerCase()
@@ -37,12 +59,8 @@ const detectCapabilities = (env = process.env) => {
 }
 
 const paneBorderStyle = (focused, edit = false) => ({
-  borderStyle: 'rounded',
-  borderFg: edit
-    ? THEME.borderEdit
-    : focused
-      ? THEME.borderFocus
-      : THEME.borderMuted,
+  ...(focused ? DOUBLE_BORDER : ROUNDED_BORDER),
+  fg: edit ? THEME.borderEdit : focused ? THEME.borderFocus : THEME.borderMuted,
   bg: THEME.panelBg,
 })
 

@@ -4,13 +4,65 @@ const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
 const { ensureTargetContext } = require('../bridge/ensureContext')
 const { tailSessionFile } = require('../session/tail')
+const { readSessionEntries } = require('../session/reader')
+const { formatEntryModel, spansToString } = require('../session/formatter')
 const { startAgentSession } = require('../runtime/agentSession')
+const { resolveContextRoots } = require('../runtime/contextRoots')
 const { computeScope } = require('./state')
 const { isPluginRelevant } = require('./plugins')
 const { toSlug } = require('../slug')
 
 const MAX_TAIL_ENTRIES = 120
 const MAX_LOG_CHARS = 24000
+
+const extractFeedPreviewLines = (sessionFile, fs) => {
+  if (!sessionFile || !fs.existsSync || !fs.existsSync(sessionFile)) return []
+  try {
+    const items = readSessionEntries(sessionFile, { fs }).slice(-6)
+    const lines = []
+    for (const item of items) {
+      const m = formatEntryModel(item.entry, { compactTools: true })
+      if (!m) continue
+      const hdr = spansToString(m.headerSpans, true).trim()
+      if (m.blocks.length) {
+        const lastBlk = m.blocks[m.blocks.length - 1]
+        const text = lastBlk.lines
+          .map((l) => spansToString(l, true))
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+        lines.push(`${hdr.split(' ')[1] || m.kind}: ${text}`.slice(0, 72))
+      } else {
+        lines.push(hdr.slice(0, 72))
+      }
+    }
+    return lines.slice(-3)
+  } catch {
+    return []
+  }
+}
+
+const extractSessionUsagePct = (sessionFile, maxTokens = 200000, fs) => {
+  if (!sessionFile || !fs.existsSync || !fs.existsSync(sessionFile)) {
+    return { tokens: 0, pct: null }
+  }
+  try {
+    const items = readSessionEntries(sessionFile, { fs })
+    for (let i = items.length - 1; i >= 0; i--) {
+      const e = items[i].entry
+      const tok = e?.message?.usage?.totalTokens ?? e?.usage?.totalTokens
+      if (typeof tok === 'number' && tok > 0) {
+        const pct = maxTokens
+          ? Math.min(100, Math.round((tok / maxTokens) * 100))
+          : null
+        return { tokens: tok, pct }
+      }
+    }
+    return { tokens: 0, pct: null }
+  } catch {
+    return { tokens: 0, pct: null }
+  }
+}
 
 const TuiRuntime = ({
   state,
@@ -30,13 +82,17 @@ const TuiRuntime = ({
   let currentSessionFile = null
   let currentLogFile = null
 
-  const resolveAgentHome = (agentSlug) => {
+  const resolveAgentSettingsSafe = (agentSlug) => {
     try {
-      const res = loader.resolveAgentSettings?.(agentSlug, {})
-      return res?.resolved?.home || path.join(loader.agentsRoot, agentSlug)
+      return loader.resolveAgentSettings?.(agentSlug, {}) || null
     } catch {
-      return path.join(loader.agentsRoot, agentSlug)
+      return null
     }
+  }
+
+  const resolveAgentHome = (agentSlug) => {
+    const res = resolveAgentSettingsSafe(agentSlug)
+    return res?.resolved?.home || path.join(loader.agentsRoot, agentSlug)
   }
 
   const refreshWorkspace = async () => {
@@ -53,6 +109,8 @@ const TuiRuntime = ({
     const agents = []
     for (const entry of entries) {
       const sess = sessionBySlug.get(entry.slug) || null
+      const resolvedWrap = resolveAgentSettingsSafe(entry.slug)
+      const resolved = resolvedWrap?.resolved || {}
       let status = null
       if (sess) {
         try {
@@ -66,6 +124,27 @@ const TuiRuntime = ({
           if (res?.ok) status = res
         } catch {}
       }
+      const listedCtx = contextManager?.list?.(entry.slug) || {
+        active: null,
+        contexts: [],
+      }
+      const activeCtxObj = listedCtx.active
+        ? listedCtx.contexts.find((c) => c.slug === listedCtx.active)
+        : listedCtx.contexts[0]
+      const maxCtx =
+        resolved.compaction?.maxContextTokens ||
+        resolved.compaction?.thresholdTokens ||
+        200000
+      const usage = extractSessionUsagePct(
+        activeCtxObj?.sessionFile,
+        maxCtx,
+        fs,
+      )
+      const previewLines = extractFeedPreviewLines(
+        activeCtxObj?.sessionFile,
+        fs,
+      )
+
       agents.push({
         id: entry.id || entry.slug,
         slug: entry.slug,
@@ -73,9 +152,14 @@ const TuiRuntime = ({
         running: Boolean(sess),
         pid: sess?.pid || null,
         busy: Boolean(status?.isStreaming),
-        model: status?.model || null,
+        model: status?.model || resolved.model || null,
+        thinking: resolved.thinking || null,
+        activeContext: activeCtxObj?.title || activeCtxObj?.slug || null,
+        contextTokens: usage.tokens,
+        contextPct: usage.pct,
+        previewLines,
         queuedFollowUps: status?.queuedFollowUps || 0,
-        home: resolveAgentHome(entry.slug),
+        home: resolved.home || path.join(loader.agentsRoot, entry.slug),
       })
     }
 
@@ -97,6 +181,92 @@ const TuiRuntime = ({
       state.contexts = []
       state.selectedContextSlug = null
     }
+  }
+
+  const listScopeConfigFiles = (scope) => {
+    const files = []
+    const profileRoot =
+      loader?.profileRoot ||
+      (loader?.agentsRoot
+        ? path.dirname(path.dirname(loader.agentsRoot))
+        : null)
+    if (profileRoot) {
+      const profileYaml = path.join(profileRoot, '.page', 'profile.yaml')
+      files.push({
+        label: 'profile.yaml',
+        layer: 'profile',
+        path: profileYaml,
+        exists: fs.existsSync?.(profileYaml) || false,
+      })
+      const tuiYaml = path.join(profileRoot, '.page', 'tui', 'config.yaml')
+      files.push({
+        label: 'tui/config.yaml',
+        layer: 'tui',
+        path: tuiYaml,
+        exists: fs.existsSync?.(tuiYaml) || false,
+      })
+    }
+
+    if (scope.agent?.slug) {
+      const resolvedWrap = resolveAgentSettingsSafe(scope.agent.slug)
+      const prov = resolvedWrap?.provenance || {}
+      const seen = new Set(files.map((f) => f.path))
+      for (const steps of Object.values(prov)) {
+        for (const step of steps) {
+          if (
+            step.source &&
+            (step.source.endsWith('.yaml') || step.source.endsWith('.yml')) &&
+            !seen.has(step.source)
+          ) {
+            seen.add(step.source)
+            files.push({
+              label: path.basename(step.source),
+              layer: step.layer,
+              path: step.source,
+              exists: fs.existsSync?.(step.source) || false,
+            })
+          }
+        }
+      }
+      const agentYaml = path.join(loader.agentsRoot, `${scope.agent.slug}.yaml`)
+      if (!seen.has(agentYaml)) {
+        files.push({
+          label: `${scope.agent.slug}.yaml`,
+          layer: 'agent',
+          path: agentYaml,
+          exists: fs.existsSync?.(agentYaml) || false,
+        })
+      }
+      const ctxCwd = scope.context?.cwd || resolvedWrap?.resolved?.cwd
+      const roots = resolveContextRoots({
+        cwd: ctxCwd || profileRoot,
+        extraRoots: resolvedWrap?.resolved?.contextRoots || [],
+        fs,
+      })
+      for (const r of roots) {
+        if (!seen.has(r)) {
+          seen.add(r)
+          files.push({
+            label: path.basename(r),
+            layer: 'AGENTS.md',
+            path: r,
+            exists: fs.existsSync?.(r) || false,
+          })
+        }
+      }
+    } else if (profileRoot) {
+      const roots = resolveContextRoots({ cwd: profileRoot, fs })
+      for (const r of roots) {
+        files.push({
+          label: path.basename(r),
+          layer: 'AGENTS.md',
+          path: r,
+          exists: fs.existsSync?.(r) || false,
+        })
+      }
+    }
+
+    return files
   }
 
   const stopWatchers = () => {
@@ -188,20 +358,15 @@ const TuiRuntime = ({
     syncWatchers()
     const scope = computeScope(state)
     const plugins = getPlugins?.() || []
-    if (state.activeTab.startsWith('plugin:')) {
-      const pid = state.activeTab.slice(7)
-      const p = plugins.find((x) => x.id === pid)
-      if (!isPluginRelevant(p, scope)) {
-        state.activeTab = state.selectedAgentSlug ? 'session' : 'overview'
-      }
-    } else if (
-      !state.selectedAgentSlug &&
-      (state.activeTab === 'session' || state.activeTab === 'logs')
-    ) {
-      state.activeTab = 'overview'
-    } else if (state.selectedAgentSlug && state.activeTab === 'overview') {
-      state.activeTab = 'session'
+    const relevant = plugins.filter((p) => isPluginRelevant(p, scope))
+    if (!relevant.some((p) => p.id === state.activeItemId)) {
+      state.activeItemId =
+        relevant[0]?.id || (scope.agent ? 'live' : 'overview')
     }
+    state.menuCursor = Math.max(
+      0,
+      relevant.findIndex((p) => p.id === state.activeItemId),
+    )
     for (const p of plugins) {
       try {
         p.onScopeChange?.(scope)
@@ -210,9 +375,11 @@ const TuiRuntime = ({
     redraw?.()
   }
 
-  const selectAgent = async (slug) => {
+  const selectScope = async (slug) => {
     state.selectedAgentSlug = slug ? toSlug(slug) : null
     state.selectedContextSlug = null
+    state.activeItemId = state.selectedAgentSlug ? 'live' : 'overview'
+    state.menuCursor = 0
     await onScopeUpdated()
   }
 
@@ -223,6 +390,19 @@ const TuiRuntime = ({
       contextManager?.use?.(state.selectedAgentSlug, state.selectedContextSlug)
     } catch {}
     await onScopeUpdated()
+  }
+
+  const createContext = async (name, cwd = null) => {
+    if (!state.selectedAgentSlug || !String(name || '').trim()) return null
+    const res = contextManager?.create?.(state.selectedAgentSlug, name, {
+      ...(cwd ? { cwd } : {}),
+      activate: true,
+    })
+    if (res?.ok) {
+      state.selectedContextSlug = res.context.slug
+      await onScopeUpdated()
+    }
+    return res
   }
 
   const dispatchAgent = async ({ agent, context, op = 'follow', message }) => {
@@ -253,7 +433,11 @@ const TuiRuntime = ({
     }
 
     state.dispatchedPending = true
-    state.toast = { text: `Sending (${op}) to ${slug}...`, level: 'info' }
+    state.toast = {
+      text: `Sending (${op}) to ${slug}...`,
+      level: 'info',
+      sticky: true,
+    }
     redraw?.()
 
     try {
@@ -270,6 +454,7 @@ const TuiRuntime = ({
               state.toast = {
                 text: `${slug}: dispatched (${op})`,
                 level: 'info',
+                sticky: true,
               }
               redraw?.()
             }
@@ -291,23 +476,21 @@ const TuiRuntime = ({
     }
   }
 
-  const interruptSelectedAgent = async () => {
-    if (!state.selectedAgentSlug) return
+  const interruptAgent = async (slugRef = state.selectedAgentSlug) => {
+    const slug = toSlug(slugRef || '')
+    if (!slug) return
     try {
       const client = clientFactory({
         socketPath: resolveControlSocketPath({
           agentsRoot: loader.agentsRoot,
-          agent: state.selectedAgentSlug,
+          agent: slug,
         }),
       })
       await client.request(
         { op: 'interrupt', message: '' },
         { timeoutMs: 1500 },
       )
-      state.toast = {
-        text: `Interrupted ${state.selectedAgentSlug}`,
-        level: 'warn',
-      }
+      state.toast = { text: `Interrupted ${slug}`, level: 'warn' }
       await refreshWorkspace()
       redraw?.()
     } catch (err) {
@@ -316,8 +499,9 @@ const TuiRuntime = ({
     }
   }
 
-  const toggleSelectedAgentRun = async () => {
-    const ag = state.agents.find((a) => a.slug === state.selectedAgentSlug)
+  const toggleAgentRun = async (slugRef = state.selectedAgentSlug) => {
+    const slug = toSlug(slugRef || '')
+    const ag = state.agents.find((a) => a.slug === slug)
     if (!ag) return
     if (ag.running && ag.pid) {
       try {
@@ -370,18 +554,22 @@ const TuiRuntime = ({
 
   return {
     refreshWorkspace,
+    listScopeConfigFiles,
     syncWatchers,
     onScopeUpdated,
-    selectAgent,
+    selectScope,
     selectContext,
+    createContext,
     dispatchAgent,
-    interruptSelectedAgent,
-    toggleSelectedAgentRun,
+    interruptAgent,
+    toggleAgentRun,
     startPolling,
     stop,
   }
 }
 
 module.exports = {
+  extractFeedPreviewLines,
+  extractSessionUsagePct,
   TuiRuntime,
 }

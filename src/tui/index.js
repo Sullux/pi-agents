@@ -5,11 +5,15 @@ const { Tui } = require('@sullux/tui')
 const { detectCapabilities } = require('./theme')
 const { createInitialState, computeScope } = require('./state')
 const { loadTuiConfig, loadSkillPlugins } = require('./plugins')
-const { buildCoreActions, KeyRouter } = require('./keymap')
+const { openInEditorAsync } = require('./editor')
+const { buildCoreActions, KeyRouter, focusIdForRing } = require('./keymap')
 const { TuiRuntime } = require('./runtime')
 const { buildRootView } = require('./view')
-const { isBlockCollapsed, toggleBlockCollapsed } = require('./state')
-const { formatEntryModel } = require('../session/formatter')
+const { LiveBuiltinPlugin } = require('./plugins/live')
+const { ContextsBuiltinPlugin } = require('./plugins/contexts')
+const { LogsBuiltinPlugin } = require('./plugins/logs')
+const { ConfigBuiltinPlugin } = require('./plugins/config')
+const { OverviewBuiltinPlugin } = require('./plugins/overview')
 
 const createPageTui = ({
   flags = {},
@@ -19,6 +23,7 @@ const createPageTui = ({
   controlClientFactory,
   startImpl,
   tailImpl,
+  spawnImpl,
   homeDir = os.homedir(),
   repoRoot = path.resolve(__dirname, '../..'),
   env = process.env,
@@ -45,10 +50,23 @@ const createPageTui = ({
   let app = null
   let plugins = []
   let runtime = null
+  let keyRouter = null
 
   const redraw = () => app?.redraw?.()
   const setFocus = (id) => {
     if (app?.ctx?.setFocus) app.ctx.setFocus(id)
+  }
+
+  const openAgentsModal = () => {
+    if (state.focusRing === 'agents') return
+    state._preModalRing = state.focusRing
+    state.agentsModalOpen = true
+    const idx = state.selectedAgentSlug
+      ? state.agents.findIndex((a) => a.slug === state.selectedAgentSlug)
+      : -1
+    state.pickerCursor = idx >= 0 ? idx + 1 : 0
+    setFocus('agentsModalPane')
+    redraw()
   }
 
   const getPlugins = () => plugins
@@ -58,6 +76,7 @@ const createPageTui = ({
       runtime,
       pluginsRef: getPlugins,
       setFocus,
+      openAgentsModal,
     }),
     ...plugins.flatMap((p) =>
       (p.actions || []).map((a) => ({
@@ -83,12 +102,29 @@ const createPageTui = ({
         redraw()
       }),
     openContext: async ({ agent, context }) => {
-      if (agent) await runtime?.selectAgent(agent)
+      if (agent) await runtime?.selectScope(agent)
       if (context) await runtime?.selectContext(context)
-      state.activeTab = 'session'
-      state.focusedPane = 'stage'
-      setFocus('stageFocus')
+      state.activeItemId = 'live'
+      state.agentsModalOpen = false
+      state.focusRing = 'main'
+      setFocus('mainPane')
       redraw()
+    },
+    openInEditor: (filePath) => {
+      const res = openInEditorAsync({
+        filePath,
+        editorConfig: tuiConfig.editor,
+        env,
+        ...(spawnImpl ? { spawnImpl } : {}),
+      })
+      state.toast = res.ok
+        ? {
+            text: `Opened ${path.basename(filePath)} (${res.bin})`,
+            level: 'ok',
+          }
+        : { text: res.error, level: 'error' }
+      redraw()
+      return res
     },
     dispatchAgent: (opts) => runtime?.dispatchAgent(opts),
     runAction: (id, payload) => keyRouter.runActionById(id, payload),
@@ -119,9 +155,9 @@ const createPageTui = ({
 
   const scrollStageBy = (mode) => {
     const scrollId =
-      state.activeTab === 'logs'
+      state.activeItemId === 'logs'
         ? 'logsScroll'
-        : state.activeTab === 'session'
+        : state.activeItemId === 'live'
           ? 'sessionScroll'
           : null
     const node = scrollId ? app?.ctx?.elementById?.(scrollId) : null
@@ -141,36 +177,34 @@ const createPageTui = ({
     else if (mode === 'upLine') state.stageScrollTarget = Math.max(0, cur - 2)
   }
 
-  const toggleLatestBlock = () => {
-    for (let i = state.entries.length - 1; i >= 0; i--) {
-      const entry = state.entries[i]?.entry || state.entries[i]
-      const model = formatEntryModel(entry)
-      const blk = model?.blocks?.find((b) => b.collapsible)
-      if (blk) {
-        isBlockCollapsed(state, model.id, blk.id, true)
-        toggleBlockCollapsed(state, model.id, blk.id, true)
-        return
-      }
-    }
-  }
-
-  const keyRouter = KeyRouter({
+  keyRouter = KeyRouter({
     state,
+    loader,
     runtime,
     getPlugins,
     getActions,
     keybindings: tuiConfig.keybindings,
     setFocus,
     redraw,
-    onSelectAgent: (slug) => runtime.selectAgent(slug),
-    onSelectContext: (slug) => runtime.selectContext(slug),
-    onToggleStageBlock: toggleLatestBlock,
     onScrollStage: scrollStageBy,
   })
+
+  const builtinFactories = [
+    OverviewBuiltinPlugin({
+      state,
+      getPlugins,
+      onOpenAgents: openAgentsModal,
+    }),
+    LiveBuiltinPlugin({ state, runtime, setFocus, redraw }),
+    ContextsBuiltinPlugin({ state, runtime, setFocus }),
+    LogsBuiltinPlugin({ state }),
+    ConfigBuiltinPlugin({ runtime, fs }),
+  ]
 
   const loaded = loadSkillPlugins({
     host,
     tuiConfig,
+    builtinFactories,
     loader,
     homeDir,
     repoRoot,
@@ -180,20 +214,15 @@ const createPageTui = ({
 
   const rootViewFactory = buildRootView({
     state,
+    loader,
     runtime,
     getPlugins,
     getActions,
     keyRouter,
+    onOpenAgents: openAgentsModal,
     onToggleRail: () => keyRouter.runActionById('core.rail.toggle'),
-    onSelectAgent: (slug) => runtime.selectAgent(slug),
-    onSelectContext: (slug) => runtime.selectContext(slug),
-    onSelectPlugin: (p) => {
-      state.activeTab = `plugin:${p.id}`
-      state.lastPluginId = p.id
-      state.focusedPane = 'stage'
-      setFocus('stageFocus')
-      redraw()
-    },
+    onToggleSplit: () => keyRouter.runActionById('core.stage.split.toggle'),
+    onToggleHelp: () => keyRouter.runActionById('core.help.toggle'),
     setFocus,
     redraw,
     stdout,
@@ -204,13 +233,14 @@ const createPageTui = ({
       type: 'layout',
       width: 'fill',
       height: 'fill',
+      onKeyPreview: (ctx, ev) => keyRouter?.handleKeyPreview(ctx, ev),
       inner: '@root:render',
     },
     modules: {
       root: { render: rootViewFactory },
     },
     state: {
-      focusedId: state.selectedAgentSlug ? 'stageFocus' : 'railAgents',
+      focusedId: focusIdForRing(state),
     },
     truecolor: state.capabilities.truecolor,
     mouse: true,

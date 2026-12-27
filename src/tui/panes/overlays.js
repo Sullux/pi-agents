@@ -1,23 +1,20 @@
-const { THEME } = require('../theme')
+const { THEME, paneBorderStyle } = require('../theme')
 
-const renderHelpOverlay = ({ state, actions = [], plugins = [] }) => {
+const renderHelpOverlay = ({ actions = [], plugins = [] }) => {
   const rows = [
-    ['j / k, ↑ / ↓', 'Move selection or scroll'],
-    ['h / l, Tab', 'Cycle focused pane'],
-    ['J / K, PgDn/PgUp', 'Scroll right stage without leaving rail'],
-    ['G / g g', 'Jump to bottom (sticky) / top'],
-    ['Space / Enter', 'Select item, toggle collapsible block, or enter EDIT'],
-    ['i', 'Focus Composer in EDIT mode'],
-    ['Esc', 'Exit EDIT mode / close overlay / cancel sequence'],
-    ['a / Ctrl+B', 'Toggle left Workspace rail'],
-    ['v', 'Toggle split-stage (Session + active Plugin)'],
+    ['j / k, ↑ / ↓', 'Move cursor / scroll'],
+    ['Space / Enter', 'Select item, focus Main panel, or enter EDIT'],
+    ['Esc', 'Walk outward: EDIT -> Main -> Menu -> Agents (or close modal)'],
+    ['a', 'Open Agents & Profiles switcher modal (with 3-line live feed)'],
+    ['b / Ctrl+B', 'Toggle left Menu rail'],
+    ['v', 'Toggle split-stage (Live + secondary plugin)'],
+    ['i', 'Write to agent in Live composer (EDIT mode)'],
     ['m / Ctrl+T', 'Toggle composer mode (follow / steer)'],
-    ['r', 'Start / stop selected agent'],
+    ['r / x / f', 'In Agents list: start/stop, interrupt, or quick-follow'],
     ['Ctrl+X', 'Interrupt active agent turn'],
+    ['J / K, G / g g', 'Scroll stage / pin bottom / jump top'],
     [': / Ctrl+P', 'Open Action Palette'],
     ['/ / Ctrl+/', 'Toggle this Help overlay'],
-    ['g a / g c / g p', 'Jump to Agents / Contexts / Plugins'],
-    ['g s / g l / g h', 'Jump to Session / Logs / Profile Overview'],
     ...plugins
       .filter((p) => p.gotoKey)
       .map((p) => [`g ${p.gotoKey}`, `Jump to ${p.name}`]),
@@ -25,8 +22,7 @@ const renderHelpOverlay = ({ state, actions = [], plugins = [] }) => {
 
   return {
     type: 'border',
-    borderStyle: 'double',
-    borderFg: THEME.accent,
+    ...paneBorderStyle(true),
     bg: THEME.cardBg,
     width: '80%',
     height: '80%',
@@ -39,7 +35,7 @@ const renderHelpOverlay = ({ state, actions = [], plugins = [] }) => {
         inner: [
           {
             type: 'text',
-            text: `Keyboard Shortcuts  (${actions.length} registered actions)   [Esc or / to close]`,
+            text: `Keyboard Shortcuts (${actions.length} actions)   [Esc or / to close]`,
             fg: THEME.accent,
             bold: true,
           },
@@ -59,7 +55,7 @@ const renderHelpOverlay = ({ state, actions = [], plugins = [] }) => {
                   inner: [
                     {
                       type: 'text',
-                      text: key.padEnd(20),
+                      text: key.padEnd(18),
                       fg: THEME.yellow,
                       bold: true,
                     },
@@ -88,8 +84,7 @@ const renderPaletteOverlay = ({ state, actions = [], redraw, setFocus }) => {
 
   return {
     type: 'border',
-    borderStyle: 'double',
-    borderFg: THEME.accent,
+    ...paneBorderStyle(true, true),
     bg: THEME.cardBg,
     width: '72%',
     height: '65%',
@@ -140,7 +135,9 @@ const renderPaletteOverlay = ({ state, actions = [], redraw, setFocus }) => {
                     onClick: () => {
                       state.overlay = null
                       state.mode = 'nav'
-                      setFocus?.('stageFocus')
+                      setFocus?.(
+                        state.focusRing === 'menu' ? 'menuPane' : 'mainPane',
+                      )
                       Promise.resolve(act.run()).finally(() => redraw?.())
                     },
                     inner: [
@@ -170,8 +167,8 @@ const renderPaletteOverlay = ({ state, actions = [], redraw, setFocus }) => {
 
 const renderConfirmOverlay = ({ state, redraw }) => ({
   type: 'border',
-  borderStyle: 'double',
-  borderFg: THEME.yellow,
+  ...paneBorderStyle(true),
+  fg: THEME.yellow,
   bg: THEME.cardBg,
   width: '60%',
   height: 7,
@@ -225,7 +222,7 @@ const renderConfirmOverlay = ({ state, redraw }) => ({
 const renderOverlay = ({ state, actions, plugins, redraw, setFocus }) => {
   if (!state.overlay) return null
   if (state.overlay.kind === 'help') {
-    return renderHelpOverlay({ state, actions, plugins })
+    return renderHelpOverlay({ actions, plugins })
   }
   if (state.overlay.kind === 'palette') {
     return renderPaletteOverlay({ state, actions, redraw, setFocus })

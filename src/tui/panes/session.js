@@ -15,7 +15,7 @@ const toRichSpans = (spans = []) =>
       ...(s.italic ? { italic: true } : {}),
     }))
 
-const renderEntryCard = ({ item, index, state, onToggleBlock, redraw }) => {
+const renderEntryCard = ({ item, index, state, redraw }) => {
   const entry = item.entry || item
   const model = formatEntryModel(entry)
   if (!model) return null
@@ -38,7 +38,6 @@ const renderEntryCard = ({ item, index, state, onToggleBlock, redraw }) => {
     const collapsed = isBlockCollapsed(state, model.id, blk.id, true)
     const toggle = () => {
       toggleBlockCollapsed(state, model.id, blk.id, true)
-      if (onToggleBlock) onToggleBlock()
       redraw?.()
     }
 
@@ -56,9 +55,7 @@ const renderEntryCard = ({ item, index, state, onToggleBlock, redraw }) => {
     }
 
     const bodySpans = [{ text: '▼ ', fg: THEME.yellow }]
-    if (blk.summarySpans) {
-      bodySpans.push(...toRichSpans(blk.summarySpans))
-    }
+    if (blk.summarySpans) bodySpans.push(...toRichSpans(blk.summarySpans))
     blk.lines.forEach((line) => {
       bodySpans.push({ text: '\n  ' })
       bodySpans.push(...toRichSpans(line))
@@ -99,18 +96,11 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
 
   if (!scope.agent) {
     return {
-      type: 'border',
-      height: 'fill',
-      ...paneBorderStyle(state.focusedPane === 'stage'),
-      inner: [
-        {
-          type: 'text',
-          text: 'Select an agent in the left rail (g a) to view its live session.',
-          fg: THEME.muted,
-          halign: 'center',
-          valign: 'middle',
-        },
-      ],
+      type: 'text',
+      text: 'Select an agent to view its Live session.',
+      fg: THEME.muted,
+      halign: 'center',
+      valign: 'middle',
     }
   }
 
@@ -124,9 +114,7 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
       ? state.stageScrollTarget
       : undefined
 
-  const isEditComposer =
-    state.mode === 'edit' && state.focusedPane === 'composer'
-  const isNavComposer = state.focusedPane === 'composer'
+  const isEditComposer = state.mode === 'edit' && state.focusRing === 'edit'
 
   return {
     type: 'layout',
@@ -134,92 +122,67 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
     height: 'fill',
     inner: [
       {
-        type: 'border',
-        id: 'stageFocus',
-        focusable: true,
-        order: 10,
+        type: 'layout',
+        direction: 'horizontal',
+        height: 1,
+        bg: THEME.headerBg,
+        inner: [
+          {
+            type: 'text',
+            text: ` Live: ${scope.context?.title || scope.context?.slug || 'default'}`,
+            fg: THEME.cyan,
+            bold: true,
+            width: 'fill',
+          },
+          {
+            type: 'text',
+            text: state.stickyScroll ? '[● LIVE G] ' : '[UNPINNED G] ',
+            fg: state.stickyScroll ? THEME.green : THEME.yellow,
+            onClick: () => {
+              state.stickyScroll = !state.stickyScroll
+              state.stageScrollTarget = undefined
+              redraw?.()
+            },
+          },
+        ],
+      },
+      {
+        type: 'scroll',
+        id: 'sessionScroll',
         height: 'fill',
-        ...paneBorderStyle(state.focusedPane === 'stage'),
-        onClick: () => {
-          state.focusedPane = 'stage'
-          state.mode = 'nav'
-          setFocus?.('stageFocus')
-          redraw?.()
+        scroll: scrollValue,
+        wheelStep: 3,
+        onScroll: (_ctx, info) => {
+          state.stageScrollTarget = undefined
+          if (info?.source === 'wheel') {
+            state.stickyScroll = info.effectiveScroll >= info.maxScroll
+          }
         },
         inner: [
           {
             type: 'layout',
             direction: 'vertical',
-            height: 'fill',
-            inner: [
-              {
-                type: 'layout',
-                direction: 'horizontal',
-                height: 1,
-                bg: THEME.headerBg,
-                inner: [
+            inner: cards.length
+              ? cards
+              : [
                   {
                     type: 'text',
-                    text: ` Session: ${scope.context?.title || scope.context?.slug || 'default'}`,
-                    fg: THEME.cyan,
-                    bold: true,
-                    width: 'fill',
-                  },
-                  {
-                    type: 'text',
-                    text: state.stickyScroll ? '[● LIVE G] ' : '[UNPINNED G] ',
-                    fg: state.stickyScroll ? THEME.green : THEME.yellow,
-                    onClick: () => {
-                      state.stickyScroll = !state.stickyScroll
-                      state.stageScrollTarget = undefined
-                      redraw?.()
-                    },
+                    text: state.sessionFile
+                      ? '  Waiting for session entries... press [i] to write.'
+                      : '  No context session file yet.',
+                    fg: THEME.muted,
                   },
                 ],
-              },
-              {
-                type: 'scroll',
-                id: 'sessionScroll',
-                height: 'fill',
-                scroll: scrollValue,
-                wheelStep: 3,
-                onScroll: (_ctx, info) => {
-                  state.stageScrollTarget = undefined
-                  if (info?.source === 'wheel') {
-                    state.stickyScroll = info.effectiveScroll >= info.maxScroll
-                  }
-                },
-                inner: [
-                  {
-                    type: 'layout',
-                    direction: 'vertical',
-                    inner: cards.length
-                      ? cards
-                      : [
-                          {
-                            type: 'text',
-                            text: state.sessionFile
-                              ? '  Waiting for session entries... press [i] to send a prompt.'
-                              : '  No context session file yet.',
-                            fg: THEME.muted,
-                          },
-                        ],
-                  },
-                ],
-              },
-            ],
           },
         ],
       },
       {
         type: 'border',
         id: 'composerShell',
-        focusable: true,
-        order: 11,
         height: 'content',
-        ...paneBorderStyle(isNavComposer, isEditComposer),
+        ...paneBorderStyle(isEditComposer, isEditComposer),
         onClick: () => {
-          state.focusedPane = 'composer'
+          state.focusRing = 'edit'
           state.mode = 'edit'
           setFocus?.('composerInput')
           redraw?.()
@@ -237,8 +200,8 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
                   {
                     type: 'text',
                     text: isEditComposer
-                      ? ` EDIT  Message ${scope.agent.slug} (${state.composerMode})`
-                      : ` [i] Message ${scope.agent.slug} (${state.composerMode})`,
+                      ? ` EDIT  ${scope.agent.slug} (${state.composerMode})`
+                      : ` [i] Write to ${scope.agent.slug} (${state.composerMode})`,
                     fg: isEditComposer ? THEME.green : THEME.accent,
                     bold: true,
                     width: 'fill',
@@ -246,7 +209,7 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
                   {
                     type: 'text',
                     text: isEditComposer
-                      ? '[Enter:send] [Shift+Enter:nl] [Esc:nav] '
+                      ? '[Enter:send] [Shift+Enter:nl] [Esc:main] '
                       : `[${state.composerMode}: m/Ctrl+T] [Interrupt: Ctrl+X] `,
                     fg: THEME.muted,
                   },
@@ -264,12 +227,12 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
                 clearOnSubmit: true,
                 placeholder: isEditComposer
                   ? `Type prompt (${state.composerMode})...`
-                  : 'Press i or Enter to write...',
+                  : 'Press i to write...',
                 placeholderStyle: { fg: THEME.muted, italic: true },
                 fg: THEME.fg,
                 bg: THEME.panelBg,
                 onFocus: () => {
-                  state.focusedPane = 'composer'
+                  state.focusRing = 'edit'
                   state.mode = 'edit'
                 },
                 onSubmit: (_ctx, { value }) => {

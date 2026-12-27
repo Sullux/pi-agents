@@ -165,7 +165,8 @@ page tui [--agent <slug>] [--context <ctx>] [--plugin <id>]
 page agents.<slug> tui
 ```
 
-- **Gmail-style keyboard-first `NAV`/`EDIT` navigation**: `j`/`k` move, `h`/`l`/`Tab` cycle panes, `Space`/`Enter` select or enter `EDIT`, `Esc` returns to `NAV`, `i` writes in Composer, `a` toggles the Workspace rail, `v` toggles split-stage, `g,<x>` sequences with live Which-Key hints, `:`/`Ctrl+P` Action Palette, and `/` (`Ctrl+/` in `EDIT`) Help.
+- **Hierarchical `Agents -> Menu -> Main -> Edit` UX**: Opens in the full-screen Agents & Profiles live wall (`a` summons it anywhere as a modal with 3-line telemetry + live session feed cards, `r` start/stop, `x` interrupt, `f` quick-follow). Highlighting menu items (`Live`, `Contexts`, `Logs`, `Config`, and skill plugins) live-previews them in Main; `Space`/`Enter` enters Main; `i` enters `EDIT`; `Esc` walks strictly outward (`EDIT -> Main -> Menu -> Agents`, or closes the `a` modal).
+- **External Editor & Cascading Config (`Config` view)**: Inspect YAML cascade + `AGENTS.md` files and press `e`/`Space` to open in `$EDITOR` or a custom `editor: "zed %1"` in `<profile>/.page/tui/config.yaml`.
 - **Skill TUI Plugins (`skills/<name>/tui/index.js`)**: Automatically discovered across active skills (configurable via `<profile>/.page/tui/config.yaml`) with adaptive 1-row/3-row badges, Kitty SVG + glyph icons, and scope-aware panels (`events`, `coordinate`, `email`, `telegram`, `timer`).
 
 ---

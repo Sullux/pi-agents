@@ -11,21 +11,20 @@ const createInitialState = ({
   contexts: [],
   selectedAgentSlug: initialAgent ? toSlug(initialAgent) : null,
   selectedContextSlug: initialContext ? toSlug(initialContext) : null,
-  selectedPluginIndex: 0,
+  // Hierarchy rings: 'agents' | 'menu' | 'main' | 'edit'
+  focusRing: initialAgent ? 'main' : 'agents',
+  agentsModalOpen: false,
+  pickerCursor: initialAgent ? 1 : 0,
+  menuCursor: 0,
   railOpen: true,
   splitStage: false,
-  activeTab: initialPlugin
-    ? `plugin:${initialPlugin}`
-    : initialAgent
-      ? 'session'
-      : 'overview',
-  lastPluginId: initialPlugin || null,
-  focusedPane: initialAgent ? 'session' : 'agents',
+  activeItemId: initialPlugin || (initialAgent ? 'live' : 'overview'),
+  lastSecondaryId: initialPlugin || 'logs',
   mode: 'nav',
   pendingSeq: null,
   composerMode: 'follow',
   stickyScroll: true,
-  stageScrollTick: 0,
+  stageScrollTarget: undefined,
   collapsedBlocks: new Set(),
   focusedEntryIndex: -1,
   entries: [],
@@ -35,11 +34,10 @@ const createInitialState = ({
   dispatchedPending: false,
   toast: null,
   overlay: null,
-  filterText: '',
+  quickFollowTarget: null,
+  quickFollowText: '',
   paletteQuery: '',
   paletteIndex: 0,
-  formValues: {},
-  formIndex: 0,
   capabilities: { truecolor: true, kittyGraphics: false },
 })
 
