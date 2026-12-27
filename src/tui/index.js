@@ -185,15 +185,17 @@ const createPageTui = ({
       setFocus('mainPane')
       redraw()
     },
-    enterEditMode: (inputId, { onCancel } = {}) => {
+    enterEditMode: (inputId, { onCancel, onKey } = {}) => {
       state.mode = 'edit'
       state.onCancelEdit = typeof onCancel === 'function' ? onCancel : null
+      state.onEditKey = typeof onKey === 'function' ? onKey : null
       if (inputId) setFocus(inputId)
       redraw()
     },
     openModelPicker,
     exitEditMode: () => {
       state.onCancelEdit = null
+      state.onEditKey = null
       state.mode = 'nav'
       state.focusRing = 'main'
       setFocus('mainPane')

@@ -291,46 +291,22 @@ const TuiRuntime = ({
   }
 
   const listScopeConfigFiles = (scope) => {
-    const files = []
+    const localFiles = []
+    const inheritedFiles = []
+    const seen = new Set()
     const profileRoot = resolveProfileRoot(loader)
-    if (profileRoot) {
-      const profileYaml = path.join(profileRoot, '.page', 'profile.yaml')
-      files.push({
-        label: 'profile.yaml',
-        layer: 'profile',
-        path: profileYaml,
-        exists: fs.existsSync?.(profileYaml) || false,
-      })
-      const tuiYaml = path.join(profileRoot, '.page', 'tui', 'config.yaml')
-      files.push({
-        label: 'tui/config.yaml',
-        layer: 'tui',
-        path: tuiYaml,
-        exists: fs.existsSync?.(tuiYaml) || false,
+
+    const pushFile = (target, entry) => {
+      if (!entry?.path || seen.has(entry.path)) return
+      seen.add(entry.path)
+      target.push({
+        ...entry,
+        exists: fs.existsSync?.(entry.path) || false,
       })
     }
 
     if (scope.agent?.slug) {
       const resolvedWrap = resolveAgentSettingsSafe(scope.agent.slug)
-      const prov = resolvedWrap?.provenance || {}
-      const seen = new Set(files.map((f) => f.path))
-      for (const steps of Object.values(prov)) {
-        for (const step of steps) {
-          if (
-            step.source &&
-            (step.source.endsWith('.yaml') || step.source.endsWith('.yml')) &&
-            !seen.has(step.source)
-          ) {
-            seen.add(step.source)
-            files.push({
-              label: path.basename(step.source),
-              layer: step.layer,
-              path: step.source,
-              exists: fs.existsSync?.(step.source) || false,
-            })
-          }
-        }
-      }
       const agentYaml =
         loader?.agent?.getYamlConfigPath?.(scope.agent.slug) ||
         (profileRoot
@@ -341,49 +317,124 @@ const TuiRuntime = ({
               `${scope.agent.slug}.yaml`,
             )
           : null)
-      if (agentYaml && !seen.has(agentYaml)) {
-        seen.add(agentYaml)
-        files.push({
+      if (agentYaml) {
+        pushFile(localFiles, {
           label: `${scope.agent.slug}.yaml`,
           layer: 'agent',
+          group: 'local',
           path: agentYaml,
-          exists: fs.existsSync?.(agentYaml) || false,
         })
       }
+
+      const agentHome = resolveAgentHome(scope.agent.slug)
+      if (agentHome) {
+        pushFile(localFiles, {
+          label: 'AGENTS.md',
+          layer: 'agent',
+          group: 'local',
+          path: path.join(agentHome, 'AGENTS.md'),
+        })
+      }
+
       const ctxCwd = scope.context?.cwd || resolvedWrap?.resolved?.cwd
+      if (ctxCwd && path.resolve(ctxCwd) !== path.resolve(agentHome || '')) {
+        pushFile(localFiles, {
+          label: 'AGENTS.md',
+          layer: 'context',
+          group: 'local',
+          path: path.join(ctxCwd, 'AGENTS.md'),
+        })
+      }
+
+      if (profileRoot) {
+        pushFile(inheritedFiles, {
+          label: 'profile.yaml',
+          layer: 'profile',
+          group: 'inherited',
+          path: path.join(profileRoot, '.page', 'profile.yaml'),
+        })
+        pushFile(inheritedFiles, {
+          label: 'tui/config.yaml',
+          layer: 'tui',
+          group: 'inherited',
+          path: path.join(profileRoot, '.page', 'tui', 'config.yaml'),
+        })
+      }
+
+      const prov = resolvedWrap?.provenance || {}
+      for (const steps of Object.values(prov)) {
+        for (const step of steps) {
+          if (
+            step.source &&
+            (step.source.endsWith('.yaml') || step.source.endsWith('.yml'))
+          ) {
+            pushFile(inheritedFiles, {
+              label: path.basename(step.source),
+              layer: step.layer,
+              group: 'inherited',
+              path: step.source,
+            })
+          }
+        }
+      }
+
       const roots = resolveComputedContextFiles({
-        cwd: ctxCwd || profileRoot,
+        cwd: ctxCwd || agentHome || profileRoot,
         contextRoots: resolvedWrap?.resolved?.contextRoots || [],
         fs,
       })
       for (const r of roots) {
-        if (r?.path && path.isAbsolute(r.path) && !seen.has(r.path)) {
-          seen.add(r.path)
-          files.push({
+        if (r?.path && path.isAbsolute(r.path)) {
+          pushFile(inheritedFiles, {
             label: path.basename(r.path),
             layer: 'AGENTS.md',
+            group: 'inherited',
             path: r.path,
-            exists: fs.existsSync?.(r.path) || false,
           })
         }
       }
     } else if (profileRoot) {
-      const seen = new Set(files.map((f) => f.path))
+      pushFile(localFiles, {
+        label: 'profile.yaml',
+        layer: 'profile',
+        group: 'local',
+        path: path.join(profileRoot, '.page', 'profile.yaml'),
+      })
+      pushFile(localFiles, {
+        label: 'AGENTS.md',
+        layer: 'profile',
+        group: 'local',
+        path: path.join(profileRoot, 'AGENTS.md'),
+      })
+      pushFile(localFiles, {
+        label: 'tui/config.yaml',
+        layer: 'tui',
+        group: 'local',
+        path: path.join(profileRoot, '.page', 'tui', 'config.yaml'),
+      })
+
+      const settingsYaml = path.join(homeDir, '.page', 'settings.yaml')
+      pushFile(inheritedFiles, {
+        label: 'settings.yaml',
+        layer: 'settings',
+        group: 'inherited',
+        path: settingsYaml,
+      })
+
       const roots = resolveComputedContextFiles({ cwd: profileRoot, fs })
       for (const r of roots) {
-        if (r?.path && path.isAbsolute(r.path) && !seen.has(r.path)) {
-          seen.add(r.path)
-          files.push({
+        if (r?.path && path.isAbsolute(r.path)) {
+          pushFile(inheritedFiles, {
             label: path.basename(r.path),
             layer: 'AGENTS.md',
+            group: 'inherited',
             path: r.path,
-            exists: fs.existsSync?.(r.path) || false,
           })
         }
       }
     }
 
-    return files
+    return [...localFiles, ...inheritedFiles]
   }
 
   const readYamlMapping = (filePath) => {

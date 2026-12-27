@@ -289,6 +289,7 @@ const renderAgentsPicker = ({
                       type: 'input',
                       id: 'quickFollowInput',
                       width: 'fill',
+                      caret: { mode: 'invert' },
                       value: state.quickFollowText,
                       placeholder:
                         'Quick follow message... (Enter send, Esc cancel)',

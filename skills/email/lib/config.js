@@ -93,6 +93,7 @@ const normalizeAccount = (raw = {}, env = process.env) => {
     id,
     name: raw.name || emailAddress,
     emailAddress,
+    ...(raw.agent ? { agent: String(raw.agent) } : {}),
     folders,
     draftsFolder: raw.draftsFolder || 'Drafts',
     allowSend: Boolean(raw.allowSend),

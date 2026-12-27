@@ -25,6 +25,7 @@ const createInitialState = ({
   selectAnchored: false,
   selectRect: false,
   onCancelEdit: null,
+  onEditKey: null,
   pendingSeq: null,
   composerMode: 'follow',
   stickyScroll: true,

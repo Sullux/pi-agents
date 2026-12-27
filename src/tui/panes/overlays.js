@@ -112,6 +112,7 @@ const renderPaletteOverlay = ({ state, actions = [], redraw, setFocus }) => {
           {
             type: 'input',
             id: 'paletteInput',
+            caret: { mode: 'invert' },
             value: state.paletteQuery,
             placeholder: 'Filter actions...',
             placeholderStyle: { fg: THEME.muted, italic: true },
@@ -232,6 +233,7 @@ const renderCreateAgentOverlay = ({
                 type: 'input',
                 id: 'createAgentNameInput',
                 width: 'fill',
+                caret: { mode: 'invert' },
                 value: ov.name,
                 placeholder: 'e.g. Research Lead',
                 placeholderStyle: { fg: THEME.muted, italic: true },

@@ -521,6 +521,7 @@ const KeyRouter = ({
             state.onCancelEdit()
           } catch {}
           state.onCancelEdit = null
+          state.onEditKey = null
           state.mode = 'nav'
           state.focusRing = 'main'
           setFocus?.('mainPane')
@@ -538,6 +539,15 @@ const KeyRouter = ({
         ev.stopPropagation?.()
         redraw?.()
         return
+      }
+      if (state.onEditKey) {
+        const handled = state.onEditKey(stroke, ev, scope)
+        if (handled) {
+          ev.preventDefault?.()
+          ev.stopPropagation?.()
+          redraw?.()
+          return
+        }
       }
       const editMatch = actions.find((a) => a.editKey === stroke)
       if (editMatch) {

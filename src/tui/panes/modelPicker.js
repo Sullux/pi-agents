@@ -118,6 +118,7 @@ const renderModelPickerOverlay = ({
                 type: 'input',
                 id: 'modelPickerInput',
                 width: 'fill',
+                caret: { mode: 'invert' },
                 value: ov.query || '',
                 placeholder:
                   'space-separated AND terms (e.g. "radius deep" or "opus 4-8")',

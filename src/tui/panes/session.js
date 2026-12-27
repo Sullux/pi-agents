@@ -219,6 +219,7 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
                 type: 'input',
                 id: 'composerInput',
                 order: 12,
+                caret: { mode: 'invert' },
                 multiline: true,
                 wrap: true,
                 height: 'content',

@@ -1,7 +1,23 @@
 const defaultFs = require('node:fs')
+const path = require('node:path')
 const { THEME } = require('../theme')
 
 const THINKING_CYCLE = ['(unset)', 'off', 'low', 'medium', 'high']
+
+const formatProvenance = (rawProv) => {
+  if (!rawProv) return ''
+  if (typeof rawProv === 'string') return rawProv
+  if (Array.isArray(rawProv) && rawProv.length) {
+    const last = rawProv[rawProv.length - 1]
+    if (last?.source) return path.basename(last.source)
+    if (last?.layer) return String(last.layer)
+  }
+  if (typeof rawProv === 'object') {
+    if (rawProv.source) return path.basename(rawProv.source)
+    if (rawProv.layer) return String(rawProv.layer)
+  }
+  return ''
+}
 
 const getByDotPath = (obj, dotPath) => {
   const parts = String(dotPath).split('.').filter(Boolean)
@@ -70,7 +86,10 @@ const buildFieldRows = ({ file, localData, effective, templates = [] }) => {
     const localVal = getByDotPath(localData, f.key)
     const isLocal = localVal !== undefined
     const effVal = getByDotPath(effective?.resolved || {}, f.key)
-    const prov = effective?.provenance?.[f.key.split('.')[0]]
+    const prov = formatProvenance(
+      effective?.provenance?.[f.key] ||
+        effective?.provenance?.[f.key.split('.')[0]],
+    )
     return {
       ...f,
       localVal,
@@ -302,27 +321,56 @@ const ConfigBuiltinPlugin =
                       direction: 'vertical',
                       padding: [1, 0, 1, 0],
                       inner: files.length
-                        ? files.map((f, idx) => {
-                            const sel = idx === clamped
-                            return {
-                              type: 'text',
-                              text: `${sel && subPane === 'files' ? '▸ ' : sel ? '• ' : '  '}[${f.layer}] ${f.label}${f.exists ? '' : ' (new)'}`,
-                              fg: sel
-                                ? THEME.accent
-                                : f.exists
-                                  ? THEME.fg
-                                  : THEME.muted,
-                              bg: sel ? THEME.cardBg : undefined,
-                              bold: sel,
-                              onClick: () => {
-                                cursor = idx
-                                fieldCursor = 0
-                                subPane = 'files'
-                                editingKey = null
-                                host.redraw()
-                              },
-                            }
-                          })
+                        ? (() => {
+                            const rows = []
+                            let lastGroup = null
+                            files.forEach((f, idx) => {
+                              const grp = f.group || 'local'
+                              if (grp !== lastGroup) {
+                                lastGroup = grp
+                                if (rows.length) {
+                                  rows.push({
+                                    type: 'text',
+                                    text: '',
+                                    height: 1,
+                                  })
+                                }
+                                rows.push({
+                                  type: 'text',
+                                  text:
+                                    grp === 'local'
+                                      ? ' ── Local ──'
+                                      : ' ── Inherited ──',
+                                  fg:
+                                    grp === 'local' ? THEME.cyan : THEME.muted,
+                                  bold: grp === 'local',
+                                })
+                              }
+                              const sel = idx === clamped
+                              const indent = grp === 'local' ? ' ' : '   '
+                              rows.push({
+                                type: 'text',
+                                text: `${indent}${sel && subPane === 'files' ? '▸ ' : sel ? '• ' : '  '}[${f.layer}] ${f.label}${f.exists ? '' : ' (new)'}`,
+                                fg: sel
+                                  ? THEME.accent
+                                  : f.exists
+                                    ? grp === 'local'
+                                      ? THEME.fg
+                                      : THEME.muted
+                                    : THEME.muted,
+                                bg: sel ? THEME.cardBg : undefined,
+                                bold: sel,
+                                onClick: () => {
+                                  cursor = idx
+                                  fieldCursor = 0
+                                  subPane = 'files'
+                                  editingKey = null
+                                  host.redraw()
+                                },
+                              })
+                            })
+                            return rows
+                          })()
                         : [
                             {
                               type: 'text',
@@ -373,6 +421,7 @@ const ConfigBuiltinPlugin =
                                           type: 'input',
                                           id: 'configFieldInput',
                                           width: 'fill',
+                                          caret: { mode: 'invert' },
                                           value: editingText,
                                           placeholder:
                                             f.kind === 'list'

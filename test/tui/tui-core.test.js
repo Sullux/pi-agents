@@ -658,4 +658,128 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('groups Config files Local vs Inherited with local AGENTS.md (new), formats provenance cleanly, and configures Email & Telegram inline', async () => {
+    const { buildFieldRows } = require('../../src/tui/plugins/config')
+    const fieldRows = buildFieldRows({
+      file: { label: 'alpha.yaml', layer: 'agent' },
+      localData: {},
+      effective: {
+        resolved: { model: 'radius/gpt-6.3-astra' },
+        provenance: {
+          model: [
+            { layer: 'template', source: '/tmp/templates/assistant.yaml' },
+          ],
+        },
+      },
+      templates: ['assistant'],
+    })
+    const modelRow = fieldRows.find((f) => f.key === 'model')
+    assert.equal(modelRow.prov, 'assistant.yaml')
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tui-commcfg-'))
+    const profileRoot = path.join(tmp, 'work')
+    fs.mkdirSync(path.join(profileRoot, '.page', 'agents'), { recursive: true })
+    const agentYaml = path.join(profileRoot, '.page', 'agents', 'alpha.yaml')
+    fs.writeFileSync(agentYaml, 'name: Alpha\n')
+
+    const loader = {
+      profileRoot,
+      agentsRoot: profileRoot,
+      activeProfileName: 'work',
+      activeProfile: { path: profileRoot },
+      profile: {
+        getProfileYamlPath: () =>
+          path.join(profileRoot, '.page', 'profile.yaml'),
+      },
+      agent: {
+        listEntries: () => [
+          { id: 'alpha', slug: 'alpha', name: 'Alpha', filePath: agentYaml },
+        ],
+        getYamlConfigPath: () => agentYaml,
+      },
+      getTemplateSearchDirs: () => [],
+      resolveAgentSettings: () => ({
+        resolved: {
+          home: path.join(profileRoot, 'alpha'),
+          model: 'radius/gpt-6.3-astra',
+        },
+        provenance: {
+          model: [{ layer: 'template', source: '/tmp/assistant.yaml' }],
+        },
+      }),
+    }
+
+    const { stdin, stdout } = createMockStreams()
+    const tui = createPageTui({
+      loader,
+      tracker: { listSessions: () => [] },
+      contextManager: { list: () => ({ active: null, contexts: [] }) },
+      execFileImpl: (_b, _a, _o, cb) => cb(null, ''),
+      homeDir: tmp,
+      repoRoot: path.resolve(__dirname, '../..'),
+      stdin,
+      stdout,
+    })
+
+    try {
+      await tui.start({ poll: false })
+      await new Promise((r) => setTimeout(r, 20))
+
+      // Verify grouped Config files for agent scope include local AGENTS.md (new) before inherited
+      const cfgFiles = tui.runtime.listScopeConfigFiles({
+        level: 'agent',
+        profile: 'work',
+        agent: { slug: 'alpha' },
+        context: null,
+      })
+      assert.equal(cfgFiles[0].group, 'local')
+      assert.equal(cfgFiles[0].label, 'alpha.yaml')
+      assert.equal(cfgFiles[1].group, 'local')
+      assert.equal(cfgFiles[1].label, 'AGENTS.md')
+      assert.equal(cfgFiles[1].exists, false)
+      assert.ok(cfgFiles.some((f) => f.group === 'inherited'))
+
+      // Open Global Profile -> jump to Email via `g m` -> press `n` -> fill ID + Email -> Enter
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'g')
+      stdin.emit('data', 'm')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'n')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'work')
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'alice@example.com')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      const emailYaml = path.join(profileRoot, '.page', 'email', 'config.yaml')
+      assert.ok(fs.existsSync(emailYaml))
+      assert.ok(
+        fs.readFileSync(emailYaml, 'utf8').includes('alice@example.com'),
+      )
+
+      // Jump to Telegram via `g t` -> press `n` -> fill Bot ID -> Tab -> Tab -> token -> Enter
+      stdin.emit('data', 'g')
+      stdin.emit('data', 't')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'n')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'alpha-bot')
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', '123456:FAKE_TOKEN')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      const tgYaml = path.join(profileRoot, '.page', 'telegram', 'config.yaml')
+      assert.ok(fs.existsSync(tgYaml))
+      assert.ok(fs.readFileSync(tgYaml, 'utf8').includes('123456:FAKE_TOKEN'))
+    } finally {
+      await tui.stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })
