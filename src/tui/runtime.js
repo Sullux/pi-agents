@@ -13,6 +13,7 @@ const { resolveComputedContextFiles } = require('../runtime/contextRoots')
 const { setByDotPath, unsetByDotPath } = require('../config/yamlPatch')
 const { computeScope } = require('./state')
 const { isPluginRelevant, resolveProfileRoot } = require('./plugins')
+const { createModelCatalog } = require('./models')
 const { toSlug } = require('../slug')
 
 const MAX_TAIL_ENTRIES = 120
@@ -76,6 +77,8 @@ const TuiRuntime = ({
   tailImpl = tailSessionFile,
   startImpl = startAgentSession,
   homeDir = loader?.homeDir || os.homedir(),
+  execFileImpl,
+  modelCatalog = createModelCatalog({ execFileImpl }),
   fs = defaultFs,
   redraw,
   getPlugins,
@@ -750,6 +753,8 @@ const TuiRuntime = ({
     interruptAgent,
     toggleAgentRun,
     listAvailableTemplates,
+    getModelCatalogState: () => modelCatalog.getState(),
+    loadModels: (opts) => modelCatalog.loadModels(opts),
     createAgent,
     removeAgent,
     startPolling,

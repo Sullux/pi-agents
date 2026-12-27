@@ -380,7 +380,12 @@ const buildRootView =
       state,
       actions,
       plugins,
+      catalogState: runtime?.getModelCatalogState?.() || { models: [] },
       onSubmitCreateAgent: () => keyRouter.submitCreateAgent(),
+      onOpenModelPicker: () =>
+        keyRouter.openCreateModelPicker(state.overlay?.model || ''),
+      onPickModelOption: (opt) => keyRouter.closeModelPicker({ applyOpt: opt }),
+      onCancelModelPicker: () => keyRouter.closeModelPicker(),
       redraw,
       setFocus,
     })

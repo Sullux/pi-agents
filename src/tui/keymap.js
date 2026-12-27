@@ -2,6 +2,7 @@ const { computeScope } = require('./state')
 const { isPluginRelevant } = require('./plugins')
 const { buildScopeItems } = require('./panes/agentsPicker')
 const { THINKING_CHOICES } = require('./panes/overlays')
+const { buildModelPickerOptions } = require('./panes/modelPicker')
 
 const formatStroke = (payload = {}) => {
   const mods = []
@@ -150,6 +151,7 @@ const KeyRouter = ({
   getPlugins,
   getActions,
   getCtx,
+  openModelPicker,
   keybindings = {},
   setFocus,
   redraw,
@@ -197,6 +199,49 @@ const KeyRouter = ({
     setFocus?.(focusIdForRing(state))
   }
 
+  const closeModelPicker = ({ applyOpt = null } = {}) => {
+    const ov = state.overlay
+    if (!ov || ov.kind !== 'modelPicker') return
+    const { parentOverlay, returnRing, onSelect, onCancel } = ov
+    if (parentOverlay) {
+      state.overlay = parentOverlay
+      state.mode = 'edit'
+      setFocus?.(
+        parentOverlay.kind === 'createAgent'
+          ? parentOverlay.field === 'name'
+            ? 'createAgentNameInput'
+            : 'createAgentOverlay'
+          : focusIdForRing(state),
+      )
+    } else {
+      state.overlay = null
+      if (returnRing) state.focusRing = returnRing
+      state.mode = state.focusRing === 'edit' ? 'edit' : 'nav'
+      setFocus?.(focusIdForRing(state))
+    }
+    if (applyOpt) {
+      onSelect?.(applyOpt.id, applyOpt)
+    } else {
+      onCancel?.()
+    }
+    redraw?.()
+  }
+
+  const openCreateModelPicker = (initialQuery = '') => {
+    const ov = state.overlay
+    if (!ov || ov.kind !== 'createAgent') return
+    openModelPicker?.({
+      title: 'New Agent — Select Model',
+      initialValue: initialQuery,
+      allowUnset: true,
+      onSelect: (modelId) => {
+        ov.model = modelId || ''
+        ov.field = 'thinking'
+        setFocus?.('createAgentOverlay')
+      },
+    })
+  }
+
   const submitCreateAgent = async () => {
     const ov = state.overlay
     if (!ov || ov.kind !== 'createAgent') return
@@ -215,6 +260,47 @@ const KeyRouter = ({
   }
 
   const handleOverlayKey = (ev, stroke) => {
+    if (state.overlay.kind === 'modelPicker') {
+      const ov = state.overlay
+      const catalog = runtime?.getModelCatalogState?.() || { models: [] }
+      const options = buildModelPickerOptions({
+        models: catalog.models,
+        query: ov.query,
+        allowUnset: ov.allowUnset !== false,
+      })
+      if (stroke === 'escape') {
+        closeModelPicker()
+        return true
+      }
+      if (stroke === 'down' || stroke === 'ctrl+n') {
+        if (options.length) {
+          ov.cursor = Math.min(options.length - 1, (ov.cursor || 0) + 1)
+          redraw?.()
+        }
+        return true
+      }
+      if (stroke === 'up' || stroke === 'ctrl+p') {
+        ov.cursor = Math.max(0, (ov.cursor || 0) - 1)
+        redraw?.()
+        return true
+      }
+      if (stroke === 'ctrl+r') {
+        runtime?.loadModels?.({ force: true })?.then?.(() => redraw?.())
+        redraw?.()
+        return true
+      }
+      if (stroke === 'enter') {
+        const clamped = Math.min(
+          Math.max(0, options.length - 1),
+          ov.cursor || 0,
+        )
+        const picked = options[clamped]
+        if (picked) closeModelPicker({ applyOpt: picked })
+        else closeModelPicker()
+        return true
+      }
+      return false
+    }
     if (stroke === 'escape') {
       closeOverlay()
       redraw?.()
@@ -227,7 +313,6 @@ const KeyRouter = ({
       const focusField = (field) => {
         ov.field = field
         if (field === 'name') setFocus?.('createAgentNameInput')
-        else if (field === 'model') setFocus?.('createAgentModelInput')
         else setFocus?.('createAgentOverlay')
       }
       if (stroke === 'tab' || stroke === 'down') {
@@ -250,6 +335,27 @@ const KeyRouter = ({
           ov.templateIdx =
             (ov.templateIdx - 1 + ov.templates.length) % ov.templates.length
           redraw?.()
+          return true
+        }
+      }
+      if (ov.field === 'model') {
+        if (stroke === 'space' || stroke === 'enter') {
+          openCreateModelPicker(ov.model || '')
+          return true
+        }
+        if (stroke === 'backspace' || stroke === 'delete') {
+          ov.model = ''
+          redraw?.()
+          return true
+        }
+        if (
+          ev?.char &&
+          ev.char.length === 1 &&
+          !ev.ctrl &&
+          !ev.alt &&
+          stroke !== 'space'
+        ) {
+          openCreateModelPicker(ev.char)
           return true
         }
       }
@@ -753,6 +859,8 @@ const KeyRouter = ({
     runActionById,
     activatePickerItem,
     closeModalAndRestore,
+    closeModelPicker,
+    openCreateModelPicker,
     submitCreateAgent,
   }
 }

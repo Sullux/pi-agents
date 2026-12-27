@@ -364,10 +364,17 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
     }
 
     const { stdin, stdout } = createMockStreams()
+    const sampleModelsRaw = [
+      'provider   model              context  max-out  thinking  images',
+      'anthropic  claude-opus-4-8    1M       128K     yes       yes',
+      'deepseek   deepseek-v4-1243   1M       384K     yes       no',
+      'radius     gpt-6.3-astra      272K     128K     yes       yes',
+    ].join('\n')
     const tui = createPageTui({
       loader,
       tracker: { listSessions: () => [] },
       contextManager: { list: () => ({ active: null, contexts: [] }) },
+      execFileImpl: (_bin, _args, _opts, cb) => cb(null, sampleModelsRaw),
       homeDir: tmp,
       repoRoot: path.resolve(__dirname, '../..'),
       stdin,
@@ -385,13 +392,20 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       assert.equal(tui.state.mode, 'edit')
       await new Promise((r) => setImmediate(r))
 
-      // Type name, Tab to template (defaults to 'assistant'), Tab to model, Tab to thinking, Space to 'off', Enter to create
+      // Type name, Tab to template, Tab to model, open Model Selector via Space, filter 'deep 1243', select, then Space on thinking -> Enter to create
       stdin.emit('data', 'Beta Ops')
       stdin.emit('data', '\t')
       assert.equal(tui.state.overlay.field, 'template')
       stdin.emit('data', '\t')
       assert.equal(tui.state.overlay.field, 'model')
-      stdin.emit('data', '\t')
+      stdin.emit('data', ' ')
+      assert.equal(tui.state.overlay?.kind, 'modelPicker')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'deep 1243')
+      await new Promise((r) => setTimeout(r, 10))
+      stdin.emit('data', '\r')
+      assert.equal(tui.state.overlay?.kind, 'createAgent')
+      assert.equal(tui.state.overlay.model, 'deepseek/deepseek-v4-1243')
       assert.equal(tui.state.overlay.field, 'thinking')
       stdin.emit('data', ' ')
       stdin.emit('data', '\r')
@@ -402,6 +416,10 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       assert.equal(tui.state.agents[0].slug, 'beta-ops')
       assert.equal(tui.state.pickerCursor, 1)
       assert.equal(agentCfg.load('beta-ops')?.template, 'assistant')
+      assert.equal(
+        agentCfg.load('beta-ops')?.model,
+        'deepseek/deepseek-v4-1243',
+      )
       assert.equal(agentCfg.load('beta-ops')?.thinking, 'off')
 
       // Press `d` -> confirm -> `y` -> removes config
@@ -551,6 +569,90 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       await new Promise((r) => setTimeout(r, 30))
       assert.equal(tui.state.selectMode, false)
       assert.ok(tui.state.toast?.text.includes('Selection copied to clipboard'))
+    } finally {
+      await tui.stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('parses pi --list-models, narrows with AND terms, and picks model from Config', async () => {
+    const {
+      parsePiModelsOutput,
+      filterModels,
+    } = require('../../src/tui/models')
+    const raw = [
+      'provider   model              context  max-out  thinking  images',
+      'anthropic  claude-opus-4-8    1M       128K     yes       yes',
+      'radius     gpt-6.3-astra      272K     128K     yes       yes',
+      'deepseek   deepseek-v4-1243   1M       384K     yes       no',
+    ].join('\n')
+    const parsed = parsePiModelsOutput(raw)
+    assert.equal(parsed.length, 3)
+    assert.equal(
+      filterModels(parsed, 'deep 1243')[0].id,
+      'deepseek/deepseek-v4-1243',
+    )
+    assert.equal(
+      filterModels(parsed, 'radius astra')[0].id,
+      'radius/gpt-6.3-astra',
+    )
+    assert.equal(filterModels(parsed, 'radius claude').length, 0)
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tui-modelcfg-'))
+    const profileRoot = path.join(tmp, 'work')
+    fs.mkdirSync(path.join(profileRoot, '.page'), { recursive: true })
+    const profileYaml = path.join(profileRoot, '.page', 'profile.yaml')
+    fs.writeFileSync(profileYaml, '{}\n')
+
+    const loader = {
+      profileRoot,
+      agentsRoot: profileRoot,
+      activeProfileName: 'work',
+      activeProfile: { path: profileRoot },
+      profile: { getProfileYamlPath: () => profileYaml },
+      agent: { listEntries: () => [] },
+      getTemplateSearchDirs: () => [],
+      resolveAgentSettings: () => ({ resolved: {}, provenance: {} }),
+    }
+    const { stdin, stdout } = createMockStreams()
+    const tui = createPageTui({
+      loader,
+      tracker: { listSessions: () => [] },
+      contextManager: { list: () => ({ active: null, contexts: [] }) },
+      execFileImpl: (_bin, _args, _opts, cb) => cb(null, raw),
+      homeDir: tmp,
+      repoRoot: path.resolve(__dirname, '../..'),
+      stdin,
+      stdout,
+    })
+
+    try {
+      await tui.start({ poll: false })
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 20))
+      const cfgIdx = tui.plugins
+        .filter((p) => p.scopes.includes('profile'))
+        .findIndex((p) => p.id === 'config')
+      for (let i = 0; i < cfgIdx; i++) stdin.emit('data', 'j')
+      stdin.emit('data', '\r')
+
+      // Enter Config fields -> down to `model` (idx 1) -> Enter opens modelPicker
+      stdin.emit('data', '\r')
+      stdin.emit('data', 'j')
+      stdin.emit('data', '\r')
+      assert.equal(tui.state.overlay?.kind, 'modelPicker')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'opus 4-8')
+      await new Promise((r) => setTimeout(r, 10))
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(tui.state.overlay, null)
+      assert.ok(
+        fs
+          .readFileSync(profileYaml, 'utf8')
+          .includes('anthropic/claude-opus-4-8'),
+      )
     } finally {
       await tui.stop()
       fs.rmSync(tmp, { recursive: true, force: true })

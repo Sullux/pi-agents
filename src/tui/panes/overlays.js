@@ -1,5 +1,6 @@
 const { THEME, paneBorderStyle } = require('../theme')
 const { toSlug } = require('../../slug')
+const { renderModelPickerOverlay } = require('./modelPicker')
 
 const THINKING_CHOICES = ['(inherit)', 'off', 'low', 'medium', 'high']
 
@@ -175,6 +176,7 @@ const renderPaletteOverlay = ({ state, actions = [], redraw, setFocus }) => {
 const renderCreateAgentOverlay = ({
   state,
   onSubmitCreate,
+  onOpenModelPicker,
   redraw,
   setFocus,
 }) => {
@@ -182,6 +184,7 @@ const renderCreateAgentOverlay = ({
   const slugPreview = ov.name.trim() ? toSlug(ov.name.trim()) : '(slug)'
   const tpl = ov.templates[ov.templateIdx] || '(none)'
   const thinking = THINKING_CHOICES[ov.thinkingIdx] || '(inherit)'
+  const modelLabel = ov.model ? ov.model : '(inherit from template/profile)'
 
   const pickField = (field, focusId) => {
     ov.field = field
@@ -281,7 +284,10 @@ const renderCreateAgentOverlay = ({
             direction: 'horizontal',
             height: 1,
             bg: ov.field === 'model' ? THEME.panelBg : THEME.cardBg,
-            onClick: () => pickField('model', 'createAgentModelInput'),
+            onClick: () => {
+              ov.field = 'model'
+              onOpenModelPicker?.()
+            },
             inner: [
               {
                 type: 'text',
@@ -290,17 +296,16 @@ const renderCreateAgentOverlay = ({
                 bold: ov.field === 'model',
               },
               {
-                type: 'input',
-                id: 'createAgentModelInput',
+                type: 'text',
+                text: `< ${modelLabel} >`,
+                fg: ov.model ? THEME.cyan : THEME.muted,
+                bold: Boolean(ov.model),
                 width: 'fill',
-                value: ov.model,
-                placeholder: '(inherit from template/profile)',
-                placeholderStyle: { fg: THEME.muted, italic: true },
-                fg: THEME.fg,
-                bg: THEME.panelBg,
-                onChange: (_ctx, { value }) => {
-                  ov.model = value
-                },
+              },
+              {
+                type: 'text',
+                text: ' [Space/type: search]',
+                fg: THEME.muted,
               },
             ],
           },
@@ -426,7 +431,11 @@ const renderOverlay = ({
   state,
   actions,
   plugins,
+  catalogState,
   onSubmitCreateAgent,
+  onOpenModelPicker,
+  onPickModelOption,
+  onCancelModelPicker,
   redraw,
   setFocus,
 }) => {
@@ -441,8 +450,18 @@ const renderOverlay = ({
     return renderCreateAgentOverlay({
       state,
       onSubmitCreate: onSubmitCreateAgent,
+      onOpenModelPicker,
       redraw,
       setFocus,
+    })
+  }
+  if (state.overlay.kind === 'modelPicker') {
+    return renderModelPickerOverlay({
+      state,
+      catalogState,
+      onPickOption: onPickModelOption,
+      onCancel: onCancelModelPicker,
+      redraw,
     })
   }
   if (state.overlay.kind === 'confirm') {

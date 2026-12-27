@@ -28,6 +28,7 @@ const createPageTui = ({
   startImpl,
   tailImpl,
   spawnImpl,
+  execFileImpl,
   homeDir = os.homedir(),
   repoRoot = path.resolve(__dirname, '../..'),
   env = process.env,
@@ -107,6 +108,38 @@ const createPageTui = ({
     }
     state.mode = 'edit'
     setFocus('createAgentNameInput')
+    runtime?.loadModels?.()
+    redraw()
+  }
+
+  const openModelPicker = ({
+    title = 'Select Model',
+    initialValue = '',
+    allowUnset = true,
+    onSelect,
+    onCancel,
+  } = {}) => {
+    const parentOverlay =
+      state.overlay && state.overlay.kind !== 'modelPicker'
+        ? state.overlay
+        : null
+    state.overlay = {
+      kind: 'modelPicker',
+      title,
+      query: initialValue,
+      cursor: 0,
+      allowUnset,
+      parentOverlay,
+      returnRing: parentOverlay ? parentOverlay.returnRing : state.focusRing,
+      onSelect,
+      onCancel,
+    }
+    state.mode = 'edit'
+    setFocus('modelPickerInput')
+    const cat = runtime?.getModelCatalogState?.()
+    if (!cat?.loaded) {
+      runtime?.loadModels?.()?.then?.(() => redraw())
+    }
     redraw()
   }
 
@@ -158,6 +191,7 @@ const createPageTui = ({
       if (inputId) setFocus(inputId)
       redraw()
     },
+    openModelPicker,
     exitEditMode: () => {
       state.onCancelEdit = null
       state.mode = 'nav'
@@ -204,6 +238,7 @@ const createPageTui = ({
     clientFactory: controlClientFactory,
     tailImpl,
     startImpl,
+    execFileImpl,
     homeDir,
     fs,
     redraw,
@@ -241,6 +276,7 @@ const createPageTui = ({
     getPlugins,
     getActions,
     getCtx: () => app?.ctx,
+    openModelPicker,
     keybindings: tuiConfig.keybindings,
     setFocus,
     redraw,

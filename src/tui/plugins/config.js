@@ -55,7 +55,7 @@ const buildFieldRows = ({ file, localData, effective, templates = [] }) => {
       kind: 'cycle',
       choices: ['(unset)', ...templates.filter((t) => t !== '(none)')],
     },
-    { key: 'model', kind: 'text' },
+    { key: 'model', kind: 'model' },
     { key: 'thinking', kind: 'cycle', choices: THINKING_CYCLE },
     { key: 'cwd', kind: 'text' },
     { key: 'context', kind: 'text' },
@@ -153,6 +153,23 @@ const ConfigBuiltinPlugin =
 
     const cycleOrEditField = async (picked, field) => {
       if (!picked || !field) return
+      if (field.kind === 'model' && host.openModelPicker) {
+        host.openModelPicker({
+          title: `Config (${picked.label}) — Select Model`,
+          initialValue: field.isLocal ? String(field.localVal || '') : '',
+          allowUnset: true,
+          onSelect: async (val) => {
+            await runtime?.patchYamlFile?.({
+              filePath: picked.path,
+              dotPath: field.key,
+              value: val,
+              unset: !val,
+            })
+            host.redraw()
+          },
+        })
+        return
+      }
       if (field.kind === 'cycle') {
         const choices = field.choices || THINKING_CYCLE
         const curStr = field.isLocal ? String(field.localVal) : '(unset)'
