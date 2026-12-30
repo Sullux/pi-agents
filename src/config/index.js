@@ -16,6 +16,7 @@ const {
   unsetProfileSettings,
 } = require('./profileMutate')
 const { parseEnv } = require('./env')
+const { GroupStore, syncAgentLinks } = require('../groups')
 
 const ConfigLoader = ({
   fs: fsImpl = fs,
@@ -81,6 +82,24 @@ const ConfigLoader = ({
     }
   }
 
+  const groupStore = GroupStore({ fs: fsImpl, agentsRoot, homeDir })
+
+  const syncAgentResourcesAndSkills = (agentName, overrideFlags = flags) => {
+    const resolved = settings.resolveAgentSettings(
+      agentName,
+      overrideFlags,
+    ).resolved
+    if (!resolved.home) return { resources: [], skills: [] }
+    return syncAgentLinks({
+      agentHome: resolved.home,
+      resolvedResources: resolved.resources || [],
+      resolvedSkills: resolved.skills || [],
+      resourcesMap: groupStore.loadResources(),
+      resolveSkillPath: (s) => settings.resolveSkillPath(s, null),
+      fs: fsImpl,
+    })
+  }
+
   return {
     getSystemConfig: system.load,
     saveSystemConfig: system.save,
@@ -90,6 +109,8 @@ const ConfigLoader = ({
     agentsRoot,
     agent,
     settings,
+    groupStore,
+    syncAgentLinks: syncAgentResourcesAndSkills,
     resolveAgentSettings: (agentName, overrideFlags = flags) =>
       settings.resolveAgentSettings(agentName, overrideFlags),
     setAgentSetting: (agentName, key, value) =>

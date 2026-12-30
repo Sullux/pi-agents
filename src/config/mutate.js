@@ -12,6 +12,9 @@ const NUMERIC_KEYS = new Set([
 ])
 
 const LIST_KEYS = new Set([
+  'groups',
+  'resources',
+  'prompts',
   'skills',
   'extensions',
   'contextRoots',
@@ -40,6 +43,9 @@ const ALLOWED_TOP_KEYS = new Set([
   'home',
   'context',
   'cwd',
+  'groups',
+  'resources',
+  'prompts',
   'skills',
   'extensions',
   'contextRoots',

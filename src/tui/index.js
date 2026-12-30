@@ -14,7 +14,7 @@ const { buildCoreActions, KeyRouter, focusIdForRing } = require('./keymap')
 const { TuiRuntime } = require('./runtime')
 const { buildRootView } = require('./view')
 const { LiveBuiltinPlugin } = require('./plugins/live')
-const { ContextsBuiltinPlugin } = require('./plugins/contexts')
+const { GroupsBuiltinPlugin } = require('./plugins/groups')
 const { LogsBuiltinPlugin } = require('./plugins/logs')
 const { ConfigBuiltinPlugin } = require('./plugins/config')
 const { OverviewBuiltinPlugin } = require('./plugins/overview')
@@ -231,6 +231,8 @@ const createPageTui = ({
     listContexts: () => state.contexts,
     profileRoot: resolveProfileRoot(loader),
     agentsRoot: loader?.agentsRoot || null,
+    homeDir,
+    repoRoot,
   }
 
   runtime = TuiRuntime({
@@ -294,9 +296,9 @@ const createPageTui = ({
       onOpenAgents: openAgentsModal,
     }),
     LiveBuiltinPlugin({ state, runtime, setFocus, redraw }),
-    ContextsBuiltinPlugin({ state, runtime, setFocus }),
     LogsBuiltinPlugin({ state }),
     ConfigBuiltinPlugin({ runtime, fs }),
+    GroupsBuiltinPlugin({ state, loader, runtime, homeDir, repoRoot, fs }),
   ]
 
   const loaded = loadSkillPlugins({

@@ -94,20 +94,8 @@ module.exports = (host) => {
 
   const scopedMessages = (scope) => {
     if (scope.level === 'profile') return state.quarantined
-    const slug = (scope.agent?.slug || '').toLowerCase()
-    const acct = state.accounts.find(
-      (a) => String(a.agent || '').toLowerCase() === slug,
-    )
-    if (!acct) return state.recent
-    return state.recent.filter(
-      (m) => m.accountId === acct.id || m.account_id === acct.id,
-    )
+    return state.recent
   }
-
-  const getAgentChoices = () => [
-    '(shared)',
-    ...(host.listAgents?.() || []).map((a) => a.slug),
-  ]
 
   const syncFormFocus = () => {
     if (!state.form) return
@@ -168,18 +156,6 @@ module.exports = (host) => {
       form.error = null
       return true
     }
-    if (f.kind === 'cycleAgent') {
-      const choices = getAgentChoices()
-      const idx = Math.max(0, choices.indexOf(form.agent || '(shared)'))
-      if (stroke === 'right' || stroke === 'space' || stroke === 'l') {
-        form.agent = choices[(idx + 1) % choices.length]
-        return true
-      }
-      if (stroke === 'left' || stroke === 'h') {
-        form.agent = choices[(idx - 1 + choices.length) % choices.length]
-        return true
-      }
-    }
     if (f.kind === 'bool') {
       if (
         stroke === 'right' ||
@@ -199,13 +175,13 @@ module.exports = (host) => {
     return false
   }
 
-  const openAccountForm = (acct = null, scope = null) => {
+  const openAccountForm = (acct = null) => {
     const raw = readRawYaml()
     const rawList = Array.isArray(raw.accounts) ? raw.accounts : []
     const rawAcct = acct
       ? rawList.find((a) => (a.id || a.emailAddress) === acct.id) || null
       : null
-    state.form = createAccountForm({ acct, rawAcct, scope })
+    state.form = createAccountForm({ acct, rawAcct })
     syncFormFocus()
   }
 
@@ -234,16 +210,9 @@ module.exports = (host) => {
     name: 'Email',
     icon: { svg: SVG_ICON, text: '✉ ' },
     gotoKey: 'm',
-    scopes: ['profile', 'agent'],
+    scopes: ['profile'],
 
-    isRelevant: (scope) => {
-      if (scope.level === 'profile') return true
-      if (!state.accounts.length) return true
-      const slug = (scope.agent?.slug || '').toLowerCase()
-      return state.accounts.some(
-        (a) => !a.agent || String(a.agent).toLowerCase() === slug,
-      )
-    },
+    isRelevant: (scope) => scope.level === 'profile',
 
     onMount: () => loadData(),
 
@@ -379,7 +348,7 @@ module.exports = (host) => {
                         const sel = idx === state.accountIndex
                         return {
                           type: 'text',
-                          text: `${sel ? '▸ ' : '  '}${a.id} (${a.emailAddress || '?'}) -> agent:${a.agent || 'shared'}${a.allowSend ? ' [send]' : ' [draft-only]'}`,
+                          text: `${sel ? '▸ ' : '  '}${a.id} (${a.emailAddress || '?'}) ${a.allowSend ? '[send]' : '[draft-only]'}`,
                           fg: sel ? '#7aa2f7' : '#c0caf5',
                           bg: sel ? '#24283b' : undefined,
                           bold: sel,
@@ -392,8 +361,9 @@ module.exports = (host) => {
                     : [
                         {
                           type: 'text',
-                          text: '  (no accounts configured — press [n] to add or [c] for $EDITOR)',
+                          text: '  (no accounts configured — press [n] or [Enter] to add, [c] for $EDITOR)',
                           fg: '#e0af68',
+                          onClick: () => openAccountForm(null),
                         },
                       ]),
                   {
@@ -444,13 +414,13 @@ module.exports = (host) => {
         return true
       }
       if (stroke === 'n') {
-        openAccountForm(null, scope)
+        openAccountForm(null)
         return true
       }
-      if (stroke === 'e') {
+      if (stroke === 'e' || stroke === 'enter' || stroke === 'space') {
         const acct =
           state.accounts[state.accountIndex] || state.accounts[0] || null
-        openAccountForm(acct, scope)
+        openAccountForm(acct)
         return true
       }
       if (stroke === 'd') {
@@ -489,18 +459,14 @@ module.exports = (host) => {
         title: 'Email: Add Account',
         keyContext: 'plugin:email',
         defaultKey: 'n',
-        run: () => openAccountForm(null, host.getScope()),
+        run: () => openAccountForm(null),
       },
       {
         id: 'email.account.edit',
         title: 'Email: Edit Selected Account',
         keyContext: 'plugin:email',
         defaultKey: 'e',
-        run: () =>
-          openAccountForm(
-            state.accounts[state.accountIndex] || null,
-            host.getScope(),
-          ),
+        run: () => openAccountForm(state.accounts[state.accountIndex] || null),
       },
       {
         id: 'email.account.configEditor',

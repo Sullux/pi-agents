@@ -19,6 +19,15 @@ Templates:
   templates list                     List available templates
   templates.<slug> get               Inspect template YAML
 
+Groups & Shared Resources:
+  groups list                        List profile/global groups
+  groups add "<name>"                Create a new group folder + group.yaml
+  groups sync                        Sync all agent resource & skill symlinks
+  groups.<slug> get|set|remove       Inspect, merge YAML into, or delete a group
+  resources list                     List registered logical resources
+  resources set <name> <path>        Map logical resource name to a disk path
+  resources remove <name>            Unregister a logical resource
+
 Agents:
   agents list [--running]            List registered agents with live runtime state
   agents add <name> [yaml]           Register an agent (--template, --model, --thinking, --home)
@@ -31,6 +40,8 @@ Agents:
 Agent Runtime & Control:
   agents.<slug> start                Start detached background session (--interactive|-i for TTY)
   agents.<slug> stop [--kill]        Stop an active agent session (SIGTERM / SIGKILL)
+  agents.<slug> reset [--cwd <path>] Rotate to a fresh .jsonl session (keeps history logs)
+  agents.<slug> sync                 Re-sync group resource and skill symlinks
   agents.<slug> status               Live runtime + bridge queue status
   agents.<slug> follow "<msg>"       Queue sequential turn (--context, --await, --stream-events)
   agents.<slug> steer "<msg>"        Steer active turn mid-flight (--context, --await)

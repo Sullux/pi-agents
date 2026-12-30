@@ -62,6 +62,7 @@ const resolveComputedContextFiles = ({
   cwd = process.cwd(),
   agentDir,
   contextRoots = [],
+  promptFiles = [],
   instructions = [],
   fs = defaultFs,
   homeDir = os.homedir(),
@@ -108,6 +109,13 @@ const resolveComputedContextFiles = ({
   // 2. Additional context roots (e.g. agent home, shared profile/vault roots)
   for (const root of contextRoots) {
     if (root) walkChain(root)
+  }
+
+  // 2b. Group / agent prompt files (Option P1: dynamically injected in order)
+  for (const promptPath of promptFiles) {
+    if (promptPath && fs.existsSync && fs.existsSync(promptPath)) {
+      addFileIfNew(promptPath)
+    }
   }
 
   // 3. Template / agent declarative instructions

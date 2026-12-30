@@ -9,7 +9,7 @@
   "dependencies": {
     "@sullux/event-engine-communications-plugin": "^1.1.1",
     "@sullux/event-engine-files-plugin": "^1.0.1",
-    "@sullux/event-engine-telegram-plugin": "^1.0.0",
+    "@sullux/event-engine-telegram-plugin": "^1.1.0",
     "yaml": "^2.9.1"
   }
 }

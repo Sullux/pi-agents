@@ -435,4 +435,143 @@ describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, fed
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('discovers skill events.yaml manifests, saves/loads hooks/*.yaml rules, dispatches steer & skill handlers, and hot-reloads router', async () => {
+    const {
+      discoverSkillManifests,
+      buildFlowGraph,
+    } = require('../../skills/events/lib/manifests')
+    const {
+      loadHooks,
+      saveHookRule,
+      removeHook,
+      runRouterForeground,
+    } = require('../../skills/events/lib/hooks')
+
+    const manifests = discoverSkillManifests({
+      repoRoot: path.resolve(__dirname, '../..'),
+    })
+    assert.ok(manifests.some((m) => m.skill === 'email'))
+    assert.ok(manifests.some((m) => m.skill === 'memory'))
+    const memManifest = manifests.find((m) => m.skill === 'memory')
+    assert.ok(
+      memManifest.handlers.some((h) => h.qualifiedId === 'skill:memory:record'),
+    )
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-events-wf-'))
+    const cfg = loadEventsConfig({ dirFlag: tmp, env: {} })
+    const { stop } = await runDaemonForeground({ config: cfg })
+    const client = EventsClient({ endpoint: cfg.endpoint })
+    const dispatched = []
+    const abortController = new AbortController()
+
+    try {
+      saveHookRule({
+        hooksPath: cfg.hooksPath,
+        hooksDir: cfg.hooksDir,
+        hook: {
+          id: 'steer-inbox',
+          enabled: true,
+          type: 'email.allowed',
+          where: ['account=work'],
+          handler: 'agent',
+          params: {
+            agent: 'Aria',
+            mode: 'steer',
+            context: 'Email: {{account}}',
+          },
+        },
+      })
+      assert.ok(fs.existsSync(path.join(cfg.hooksDir, 'steer-inbox.yaml')))
+
+      const loaded = loadHooks(cfg.hooksPath, fs, { hooksDir: cfg.hooksDir })
+      assert.equal(loaded.length, 1)
+
+      const flow = buildFlowGraph({ manifests, hooks: loaded })
+      const emailNode = flow.find((n) => n.type === 'email.received')
+      assert.equal(emailNode.plugin, 'triagePlugin')
+      assert.ok(
+        emailNode.outputs.some(
+          (o) => o.type === 'email.allowed' && o.hooks.length === 1,
+        ),
+      )
+
+      const routerPromise = runRouterForeground({
+        config: cfg,
+        signal: abortController.signal,
+        watchIntervalMs: 50,
+        execImpl: async (bin, args) => {
+          dispatched.push({ bin, args })
+          return { exitCode: 0, stdout: '', stderr: '' }
+        },
+      })
+
+      await new Promise((r) => setTimeout(r, 80))
+
+      // Dynamically add a skill:memory:record rule while router is running -> hot-reload picks it up
+      saveHookRule({
+        hooksPath: cfg.hooksPath,
+        hooksDir: cfg.hooksDir,
+        hook: {
+          id: 'mem-record',
+          enabled: true,
+          type: 'email.allowed',
+          handler: 'skill:memory:record',
+          params: {
+            topic: 'inbox',
+            summary: '{{from}}: {{subject}}',
+            importance: '0.8',
+          },
+        },
+      })
+
+      await new Promise((r) => setTimeout(r, 150))
+
+      await client.emit({
+        type: 'email.allowed',
+        version: '1.0.0',
+        payload: {
+          account: 'work',
+          from: 'bob@example.com',
+          subject: 'Quarterly plan',
+        },
+      })
+
+      const deadline = Date.now() + 2000
+      while (dispatched.length < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
+
+      assert.equal(dispatched.length, 2)
+      const agentCall = dispatched.find((d) => d.bin === 'page')
+      assert.deepEqual(agentCall.args.slice(0, 4), [
+        'agents.aria',
+        'steer',
+        '--context',
+        'Email: work',
+      ])
+
+      const skillCall = dispatched.find((d) => d.bin === process.execPath)
+      assert.ok(
+        skillCall.args[0].endsWith('skills/memory/eventHandlers/record.js'),
+      )
+      const pIdx = skillCall.args.indexOf('--params')
+      const passedParams = JSON.parse(skillCall.args[pIdx + 1])
+      assert.equal(passedParams.summary, 'bob@example.com: Quarterly plan')
+
+      assert.equal(
+        removeHook({
+          hooksPath: cfg.hooksPath,
+          hooksDir: cfg.hooksDir,
+          id: 'mem-record',
+        }),
+        true,
+      )
+      abortController.abort()
+      await routerPromise
+    } finally {
+      await stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

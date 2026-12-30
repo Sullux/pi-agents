@@ -125,6 +125,16 @@ const resolveContextForInbound = ({
 
   let title = topic?.title || ''
   if (!title) {
+    if (bot.topicMode === 'off' && !bot.defaultContext && !resolvedThreadId) {
+      return {
+        alreadyBound: false,
+        agent: bot.agent,
+        context: null,
+        contextTitle: 'default',
+        chatId: resolvedChatId,
+        messageThreadId: resolvedThreadId,
+      }
+    }
     title =
       resolvedThreadId > 0
         ? `Telegram Topic ${resolvedThreadId}`
@@ -387,6 +397,9 @@ const dispatchInboundToAgent = async ({
   if (!matched) return { handled: false, reason: 'unmatched' }
 
   const { kind, bot, payload } = matched
+  if (bot.role === 'manager' || !bot.agent) {
+    return { handled: false, reason: 'manager-bot-no-agent' }
+  }
   const conversationId = payload.conversationId
   const rawChatId =
     payload.chatId ?? parseProviderChatId(payload.providerUniqueId)
@@ -400,30 +413,32 @@ const dispatchInboundToAgent = async ({
     store,
   })
 
-  await ensurePageContext({
-    agent: binding.agent,
-    title: binding.contextTitle,
-    cwd: bot.defaultCwd,
-    autoCreate: bot.autoCreateContexts,
-    pageBin,
-    execImpl,
-  })
-
-  if (!binding.alreadyBound) {
-    await eventsClient.emit({
-      type: 'telegram.context.bound',
-      version: '1.0.0',
-      payload: {
-        botId: bot.id,
-        conversationId,
-        chatId: Number(binding.chatId || 0),
-        messageThreadId: Number(binding.messageThreadId || 0),
-        agent: binding.agent,
-        context: binding.context,
-        contextTitle: binding.contextTitle,
-        boundAt: now(),
-      },
+  if (binding.context) {
+    await ensurePageContext({
+      agent: binding.agent,
+      title: binding.contextTitle,
+      cwd: bot.defaultCwd,
+      autoCreate: bot.autoCreateContexts,
+      pageBin,
+      execImpl,
     })
+
+    if (!binding.alreadyBound) {
+      await eventsClient.emit({
+        type: 'telegram.context.bound',
+        version: '1.0.0',
+        payload: {
+          botId: bot.id,
+          conversationId,
+          chatId: Number(binding.chatId || 0),
+          messageThreadId: Number(binding.messageThreadId || 0),
+          agent: binding.agent,
+          context: binding.context,
+          contextTitle: binding.contextTitle,
+          boundAt: now(),
+        },
+      })
+    }
   }
 
   const prompt = formatInboundPrompt({
@@ -481,8 +496,7 @@ const dispatchInboundToAgent = async ({
       args: [
         `agents.${binding.agent}`,
         'follow',
-        '--context',
-        binding.context,
+        ...(binding.context ? ['--context', binding.context] : []),
         '--await',
         '--stream-events',
         '--json',

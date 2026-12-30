@@ -10,10 +10,23 @@ const {
 const {
   TOPIC_MODES,
   FORM_FIELDS,
+  SETUP_FIELDS,
   createBotForm,
   buildBotPayload,
   renderBotForm,
+  createSetupForm,
+  buildSetupPayload,
+  renderSetupForm,
 } = require('./form')
+const {
+  buildNewBotDeepLink,
+  generatePairingCode,
+  persistPairedUserId,
+  pollForPairingCode,
+  sendManagedBotPromptButton,
+  telegramJsonCall,
+} = require('../lib/onboarding')
+const { buildChecklistItems, renderTelegramMain } = require('./view')
 
 const SVG_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#7aa2f7" d="M14.5 2.5L1.5 7.5l4 1.6 1.5 4.4 2.4-2.3 3.2 2.4z"/></svg>'
@@ -22,11 +35,16 @@ module.exports = (host) => {
   const state = {
     bots: [],
     rawBots: [],
+    managerBot: null,
+    supergroupChatId: null,
+    defaultAllowedUserIds: [],
     topics: [],
     bridge: { running: false, pid: null },
-    selectedIndex: 0,
-    botIndex: 0,
+    navIndex: 0,
     form: null,
+    setupForm: null,
+    pairing: null,
+    mintLink: null,
   }
 
   const getConfigPath = () =>
@@ -57,7 +75,14 @@ module.exports = (host) => {
     try {
       const { cfg } = readRawCfg()
       state.rawBots = Array.isArray(cfg.raw?.bots) ? cfg.raw.bots : []
-      state.bots = (cfg.bots || []).map((b) => ({ ...b }))
+      state.bots = (cfg.bots || [])
+        .filter((b) => b.role !== 'manager' && Boolean(b.agent))
+        .map((b) => ({ ...b }))
+      state.managerBot = cfg.managerBot || null
+      state.supergroupChatId = cfg.supergroupChatId ?? null
+      state.defaultAllowedUserIds = Array.isArray(cfg.defaultAllowedUserIds)
+        ? cfg.defaultAllowedUserIds
+        : []
       state.bridge = bridgeStatus({ config: cfg })
     } catch {
       state.bots = []
@@ -106,6 +131,196 @@ module.exports = (host) => {
     return slugs.length ? slugs : ['default']
   }
 
+  const getSelectedBot = (topics = []) => {
+    const items = buildChecklistItems({ state, topics })
+    const item = items[state.navIndex]
+    if (item?.kind === 'agent') return item.bot
+    return state.bots[0] || null
+  }
+
+  const openSetupForm = (fieldIdx = 0) => {
+    const { cfg } = readRawCfg()
+    state.setupForm = createSetupForm({ raw: cfg.raw, fieldIdx })
+    syncSetupFocus()
+  }
+
+  const syncSetupFocus = () => {
+    if (!state.setupForm) return
+    const f = SETUP_FIELDS[state.setupForm.fieldIdx]
+    host.enterEditMode?.(`tgSetup_${f.key}`, {
+      onCancel: () => {
+        state.setupForm = null
+      },
+      onKey: handleSetupKey,
+    })
+  }
+
+  const saveSetupForm = async () => {
+    const sf = state.setupForm
+    if (!sf) return
+    const { cfgPath, cfg } = readRawCfg()
+    const res = buildSetupPayload(sf, cfg.raw || {})
+    if (res.error) {
+      sf.error = res.error
+      host.redraw()
+      return
+    }
+    const raw = res.raw
+    if (
+      raw.managerBot &&
+      typeof raw.managerBot.token === 'string' &&
+      raw.managerBot.token &&
+      !raw.managerBot.username
+    ) {
+      try {
+        const me = await telegramJsonCall({
+          token: raw.managerBot.token,
+          method: 'getMe',
+        })
+        if (me?.username) raw.managerBot.username = me.username
+      } catch {}
+    }
+    saveTelegramConfig({ configPath: cfgPath, data: raw })
+    state.setupForm = null
+    host.exitEditMode?.()
+    refresh()
+    host.notify('Saved Telegram setup', 'ok')
+    host.redraw()
+  }
+
+  const handleSetupKey = (stroke) => {
+    const sf = state.setupForm
+    if (!sf) return false
+    const f = SETUP_FIELDS[sf.fieldIdx]
+    if (stroke === 'tab' || stroke === 'down') {
+      sf.fieldIdx = (sf.fieldIdx + 1) % SETUP_FIELDS.length
+      syncSetupFocus()
+      return true
+    }
+    if (stroke === 'shift+tab' || stroke === 'up') {
+      sf.fieldIdx =
+        (sf.fieldIdx - 1 + SETUP_FIELDS.length) % SETUP_FIELDS.length
+      syncSetupFocus()
+      return true
+    }
+    if (stroke === 'ctrl+e' && f.allowEnv) {
+      const st = sf[f.key]
+      st.mode = st.mode === 'env' ? 'text' : 'env'
+      sf.error = null
+      return true
+    }
+    if (stroke === 'enter') {
+      saveSetupForm()
+      return true
+    }
+    return false
+  }
+
+  const startPairing = async () => {
+    if (state.pairing) {
+      state.pairing = null
+      host.notify('Cancelled pairing', 'info')
+      host.redraw()
+      return
+    }
+    const bot = state.managerBot || state.bots[0] || null
+    if (!bot?.token) {
+      host.notify(
+        'Configure a Manager Bot [o] or Agent [n] with a token first',
+        'warn',
+      )
+      return
+    }
+    if (state.bridge.running) {
+      host.notify(
+        'Stop the Telegram bridge [s] before running interactive pairing',
+        'warn',
+      )
+      return
+    }
+
+    let botUsername = bot.username || bot.id
+    try {
+      const me = await telegramJsonCall({ token: bot.token, method: 'getMe' })
+      if (me?.username) botUsername = me.username
+    } catch (err) {
+      host.notify(
+        `Bot '${bot.id}' failed getMe (${err.message}) — check token`,
+        'error',
+      )
+      return
+    }
+
+    const code = generatePairingCode()
+    state.pairing = { code, botId: bot.id, botUsername }
+    host.redraw()
+
+    pollForPairingCode({ token: bot.token, code, timeoutMs: 60000 })
+      .then((hit) => {
+        if (!state.pairing || state.pairing.code !== code) return
+        if (!hit) {
+          state.pairing = null
+          host.notify('Pairing timed out', 'warn')
+          host.redraw()
+          return
+        }
+        const { cfgPath } = readRawCfg()
+        persistPairedUserId({
+          configPath: cfgPath,
+          userId: hit.userId,
+          botId: bot.id,
+        })
+        state.pairing = null
+        refresh()
+        host.notify(
+          `Paired ${hit.username ? `@${hit.username}` : hit.userId}`,
+          'ok',
+        )
+        host.redraw()
+      })
+      .catch((err) => {
+        state.pairing = null
+        host.notify(`Pairing failed: ${err.message}`, 'error')
+        host.redraw()
+      })
+  }
+
+  const mintViaManager = async (agentSlug) => {
+    const mgr = state.managerBot
+    if (!mgr?.token || !mgr?.username) {
+      host.notify('Configure Manager Bot in [o] Setup first', 'warn')
+      return
+    }
+    const slug = agentSlug || getAgentChoices()[0] || 'agent'
+    const suggestedUsername = `${slug}_${mgr.username.replace(/_bot$/i, '')}_bot`
+    const deepLink = buildNewBotDeepLink({
+      managerUsername: mgr.username,
+      suggestedUsername,
+      suggestedName: slug,
+    })
+    state.mintLink = { agent: slug, suggestedUsername, deepLink }
+    const chatId =
+      state.defaultAllowedUserIds[0] || mgr.allowedUserIds?.[0] || null
+    if (chatId) {
+      await sendManagedBotPromptButton({
+        token: mgr.token,
+        chatId,
+        suggestedUsername,
+        suggestedName: slug,
+      }).catch(() => {})
+      host.notify(
+        `Sent Create Bot button for @${suggestedUsername} to Telegram`,
+        'ok',
+      )
+    } else {
+      host.notify(
+        `Mint link ready for @${suggestedUsername} (pair [p] first for 1-tap button)`,
+        'info',
+      )
+    }
+    host.redraw()
+  }
+
   const syncFormFocus = () => {
     if (!state.form) return
     const f = FORM_FIELDS[state.form.fieldIdx]
@@ -141,7 +356,7 @@ module.exports = (host) => {
     state.form = null
     host.exitEditMode?.()
     refresh()
-    host.notify(`Saved Telegram bot '${res.bot.id}'`, 'ok')
+    host.notify(`Saved Telegram agent '${res.bot.agent}'`, 'ok')
   }
 
   const handleFormKey = (stroke) => {
@@ -209,14 +424,14 @@ module.exports = (host) => {
     syncFormFocus()
   }
 
-  const removeSelectedBot = async () => {
-    const bot = state.bots[state.botIndex]
+  const removeBot = async (targetBot) => {
+    const bot = targetBot || getSelectedBot([])
     if (!bot) {
-      host.notify('No bot selected to remove', 'warn')
+      host.notify('No configured agent selected to remove', 'warn')
       return
     }
     const ok = await host.confirm(
-      `Remove Telegram bot '${bot.id}' from config.yaml?`,
+      `Remove Telegram agent '${bot.agent || bot.id}' from config.yaml?`,
     )
     if (!ok) return
     const { cfgPath, cfg } = readRawCfg()
@@ -225,9 +440,51 @@ module.exports = (host) => {
       (b) => b.id !== bot.id,
     )
     saveTelegramConfig({ configPath: cfgPath, data: { ...raw, bots: list } })
-    state.botIndex = Math.max(0, state.botIndex - 1)
+    state.navIndex = Math.max(0, state.navIndex - 1)
     refresh()
-    host.notify(`Removed Telegram bot '${bot.id}'`, 'warn')
+    host.notify(`Removed Telegram agent '${bot.agent || bot.id}'`, 'warn')
+  }
+
+  const toggleBridge = async () => {
+    const { cfg } = readRawCfg()
+    const st = bridgeStatus({ config: cfg })
+    if (st.running) {
+      await stopBridge({ config: cfg })
+      host.notify('Telegram bridge stopped', 'warn')
+    } else {
+      await startBridgeBackground({
+        config: cfg,
+        scriptPath: path.resolve(__dirname, '../scripts/telegram.js'),
+      })
+      host.notify('Telegram bridge started', 'ok')
+    }
+    refresh()
+  }
+
+  const openEditor = () => {
+    const cfgPath = getConfigPath()
+    if (!fs.existsSync(cfgPath)) {
+      saveTelegramConfig({ configPath: cfgPath, data: { bots: [] } })
+    }
+    host.openInEditor?.(cfgPath)
+    refresh()
+  }
+
+  const activateItem = async (item, scope) => {
+    if (!item) return
+    if (item.kind === 'manager') return openSetupForm(0)
+    if (item.kind === 'pairing') return startPairing()
+    if (item.kind === 'supergroup') return openSetupForm(2)
+    if (item.kind === 'agentsHeader') return openBotForm(null, scope)
+    if (item.kind === 'agent') return openBotForm(item.bot, scope)
+    if (item.kind === 'topic') {
+      const t = item.topic
+      if (!t?.agent || !t?.context) {
+        host.notify('Topic is not bound to a page context', 'warn')
+        return
+      }
+      await host.openContext({ agent: t.agent, context: t.context })
+    }
   }
 
   return {
@@ -237,11 +494,29 @@ module.exports = (host) => {
     gotoKey: 't',
     scopes: ['profile', 'agent', 'context'],
 
+    isRelevant: (scope) => {
+      if (scope.level === 'profile') return true
+      const slug = (scope.agent?.slug || '').toLowerCase()
+      if (!slug) return false
+      if (scope.level === 'context' && scope.context?.slug) {
+        const ctxSlug = scope.context.slug.toLowerCase()
+        return state.topics.some(
+          (t) =>
+            String(t.agent || '').toLowerCase() === slug &&
+            String(t.context || '').toLowerCase() === ctxSlug,
+        )
+      }
+      return (
+        state.bots.some((b) => String(b.agent || '').toLowerCase() === slug) ||
+        state.topics.some((t) => String(t.agent || '').toLowerCase() === slug)
+      )
+    },
+
     onMount: () => refresh(),
     onScopeChange: () => {
-      state.selectedIndex = 0
-      state.botIndex = 0
+      state.navIndex = 0
       state.form = null
+      state.setupForm = null
       refresh()
     },
 
@@ -279,12 +554,12 @@ module.exports = (host) => {
             ? [
                 {
                   type: 'text',
-                  text: `   bridge: ${state.bridge.running ? 'up' : 'stopped'} • ${state.bots.length} bots`,
+                  text: `   bridge: ${state.bridge.running ? 'up' : 'stopped'} • ${state.bots.length} agents`,
                   fg: '#565f89',
                 },
                 {
                   type: 'text',
-                  text: `   [g t] ${topics.length} topics • [n] new bot`,
+                  text: `   [g t] ${topics.length} topics • [n] add`,
                   fg: '#565f89',
                 },
               ]
@@ -295,6 +570,26 @@ module.exports = (host) => {
 
     renderMain: ({ scope }) => {
       const topics = scopedTopics(scope)
+      if (state.setupForm) {
+        return renderSetupForm({
+          form: state.setupForm,
+          onSelectField: (idx) => {
+            state.setupForm.fieldIdx = idx
+            syncSetupFocus()
+          },
+          onToggleMode: (f) => {
+            const st = state.setupForm[f.key]
+            st.mode = st.mode === 'env' ? 'text' : 'env'
+            state.setupForm.error = null
+            host.redraw()
+          },
+          onSave: saveSetupForm,
+          onCancel: () => {
+            state.setupForm = null
+            host.exitEditMode?.()
+          },
+        })
+      }
       if (state.form) {
         return renderBotForm({
           form: state.form,
@@ -316,147 +611,83 @@ module.exports = (host) => {
         })
       }
 
-      return {
-        type: 'layout',
-        direction: 'vertical',
-        height: 'fill',
-        inner: [
-          {
-            type: 'layout',
-            direction: 'horizontal',
-            height: 1,
-            bg: '#1f2335',
-            inner: [
-              {
-                type: 'text',
-                text: ` Telegram Bridge (${state.bridge.running ? `pid=${state.bridge.pid}` : 'stopped'}) — ${topics.length} topics`,
-                fg: '#7aa2f7',
-                bold: true,
-                width: 'fill',
-              },
-              {
-                type: 'text',
-                text: '[n:new] [e:edit] [d:del] [c:$EDITOR] [s:start/stop] ',
-                fg: '#565f89',
-              },
-            ],
-          },
-          {
-            type: 'scroll',
-            id: 'telegramMainScroll',
-            height: 'fill',
-            inner: [
-              {
-                type: 'layout',
-                direction: 'vertical',
-                padding: [1, 0, 1, 0],
-                inner: [
-                  {
-                    type: 'text',
-                    text: 'Configured Bots:',
-                    fg: '#7dcfff',
-                    bold: true,
-                  },
-                  ...(state.bots.length
-                    ? state.bots.map((b, idx) => {
-                        const sel = idx === state.botIndex
-                        return {
-                          type: 'text',
-                          text: `${sel ? '▸ ' : '  '}${b.id} (${b.username ? `@${b.username}` : 'unsynced'}) -> agent:${b.agent}  topics:${b.topicMode}`,
-                          fg: sel ? '#7aa2f7' : '#c0caf5',
-                          bg: sel ? '#24283b' : undefined,
-                          bold: sel,
-                          onClick: () => {
-                            state.botIndex = idx
-                            host.redraw()
-                          },
-                        }
-                      })
-                    : [
-                        {
-                          type: 'text',
-                          text: '  (no bots configured — press [n] to add or [c] for $EDITOR)',
-                          fg: '#e0af68',
-                        },
-                      ]),
-                  {
-                    type: 'text',
-                    text: 'Topics & Context Bindings:',
-                    fg: '#7dcfff',
-                    bold: true,
-                    margin: [0, 1, 0, 0],
-                  },
-                  ...(topics.length
-                    ? topics.map((t, idx) => {
-                        const sel = idx === state.selectedIndex
-                        return {
-                          type: 'text',
-                          text: `${sel ? '▸ ' : '  '}[${t.bot_id}] "${t.title || t.context_title || 'General'}"  ->  ${t.agent || '?'}/${t.context || '?'}`,
-                          fg: sel ? '#7aa2f7' : '#c0caf5',
-                          bg: sel ? '#24283b' : undefined,
-                          bold: sel,
-                          onClick: () => {
-                            state.selectedIndex = idx
-                            host.redraw()
-                          },
-                        }
-                      })
-                    : [
-                        {
-                          type: 'text',
-                          text: '  (no topics recorded)',
-                          fg: '#565f89',
-                        },
-                      ]),
-                ],
-              },
-            ],
-          },
-        ],
-      }
+      const items = buildChecklistItems({ state, topics })
+      const navIndex = Math.min(Math.max(0, state.navIndex), items.length - 1)
+      return renderTelegramMain({
+        state,
+        topics,
+        items,
+        navIndex,
+        onSelectNav: (idx) => {
+          state.navIndex = idx
+          host.redraw()
+        },
+        onActivateItem: (item) => activateItem(item, scope),
+        onToggleBridge: () => toggleBridge(),
+        onMint: () => mintViaManager(scope?.agent?.slug),
+        onOpenEditor: () => openEditor(),
+        onEditBot: (bot) => openBotForm(bot, scope),
+        onDeleteBot: (bot) => removeBot(bot),
+      })
     },
 
     onKey: (stroke, _ev, scope) => {
-      if (state.form && stroke === 'escape') {
+      if ((state.form || state.setupForm) && stroke === 'escape') {
         state.form = null
+        state.setupForm = null
         host.exitEditMode?.()
+        return true
+      }
+      if (state.pairing && stroke === 'escape') {
+        state.pairing = null
+        host.notify('Cancelled pairing', 'info')
+        return true
+      }
+      if (stroke === 'o') {
+        openSetupForm(0)
+        return true
+      }
+      if (stroke === 'p') {
+        startPairing()
+        return true
+      }
+      if (stroke === 'w') {
+        mintViaManager(scope?.agent?.slug)
         return true
       }
       if (stroke === 'n') {
         openBotForm(null, scope)
         return true
       }
+      const topics = scopedTopics(scope)
+      const items = buildChecklistItems({ state, topics })
       if (stroke === 'e') {
-        openBotForm(state.bots[state.botIndex] || state.bots[0] || null, scope)
+        openBotForm(getSelectedBot(topics), scope)
         return true
       }
       if (stroke === 'd') {
-        removeSelectedBot()
+        removeBot(getSelectedBot(topics))
         return true
       }
       if (stroke === 'c') {
-        const cfgPath = getConfigPath()
-        if (!fs.existsSync(cfgPath)) {
-          saveTelegramConfig({ configPath: cfgPath, data: { bots: [] } })
-        }
-        host.openInEditor?.(cfgPath)
-        refresh()
+        openEditor()
         return true
       }
-      const topics = scopedTopics(scope)
+      if (stroke === 'enter' || stroke === 'space') {
+        const idx = Math.min(Math.max(0, state.navIndex), items.length - 1)
+        activateItem(items[idx], scope)
+        return true
+      }
       if (stroke === 'j' || stroke === 'down') {
-        state.selectedIndex = Math.min(
-          Math.max(0, topics.length - 1),
-          state.selectedIndex + 1,
-        )
+        state.navIndex = Math.min(items.length - 1, state.navIndex + 1)
         return true
       }
       if (stroke === 'k' || stroke === 'up') {
-        state.selectedIndex = Math.max(0, state.selectedIndex - 1)
+        state.navIndex = Math.max(0, state.navIndex - 1)
         return true
       }
-      if (stroke === 'tab' && state.bots.length) {
-        state.botIndex = (state.botIndex + 1) % state.bots.length
+      if (stroke === 'tab') {
+        state.navIndex = (state.navIndex + 1) % items.length
         return true
       }
       return false
@@ -464,69 +695,57 @@ module.exports = (host) => {
 
     actions: [
       {
+        id: 'telegram.setup.open',
+        title: 'Telegram: Manager & Supergroup Setup',
+        keyContext: 'plugin:telegram',
+        defaultKey: 'o',
+        run: () => openSetupForm(0),
+      },
+      {
+        id: 'telegram.pair',
+        title: 'Telegram: Pair Account',
+        keyContext: 'plugin:telegram',
+        defaultKey: 'p',
+        run: () => startPairing(),
+      },
+      {
+        id: 'telegram.mint',
+        title: 'Telegram: Mint Agent Bot via Manager',
+        keyContext: 'plugin:telegram',
+        defaultKey: 'w',
+        run: () => mintViaManager(host.getScope()?.agent?.slug),
+      },
+      {
         id: 'telegram.bot.add',
-        title: 'Telegram: Add Bot',
+        title: 'Telegram: Add Agent',
         keyContext: 'plugin:telegram',
         defaultKey: 'n',
         run: () => openBotForm(null, host.getScope()),
       },
       {
         id: 'telegram.bot.edit',
-        title: 'Telegram: Edit Selected Bot',
+        title: 'Telegram: Edit Selected Agent',
         keyContext: 'plugin:telegram',
         defaultKey: 'e',
         run: () =>
-          openBotForm(state.bots[state.botIndex] || null, host.getScope()),
+          openBotForm(
+            getSelectedBot(scopedTopics(host.getScope())),
+            host.getScope(),
+          ),
       },
       {
         id: 'telegram.bot.configEditor',
         title: 'Telegram: Open config.yaml in $EDITOR',
         keyContext: 'plugin:telegram',
         defaultKey: 'c',
-        run: () => {
-          const cfgPath = getConfigPath()
-          if (!fs.existsSync(cfgPath)) {
-            saveTelegramConfig({ configPath: cfgPath, data: { bots: [] } })
-          }
-          host.openInEditor?.(cfgPath)
-          refresh()
-        },
+        run: () => openEditor(),
       },
       {
         id: 'telegram.bridge.toggle',
         title: 'Telegram: Start / Stop Bridge',
         keyContext: 'plugin:telegram',
         defaultKey: 's',
-        run: async () => {
-          const { cfg } = readRawCfg()
-          const st = bridgeStatus({ config: cfg })
-          if (st.running) {
-            await stopBridge({ config: cfg })
-            host.notify('Telegram bridge stopped', 'warn')
-          } else {
-            await startBridgeBackground({
-              config: cfg,
-              scriptPath: path.resolve(__dirname, '../scripts/telegram.js'),
-            })
-            host.notify('Telegram bridge started', 'ok')
-          }
-          refresh()
-        },
-      },
-      {
-        id: 'telegram.topic.openContext',
-        title: 'Telegram: Open Bound Agent Context',
-        keyContext: 'plugin:telegram',
-        defaultKey: 'space',
-        run: async () => {
-          const topics = scopedTopics(host.getScope())
-          const t = topics[state.selectedIndex]
-          if (!t?.agent || !t?.context) {
-            host.notify('Topic is not bound to a page context', 'warn')
-            return
-          }
-          await host.openContext({ agent: t.agent, context: t.context })
-        },
+        run: () => toggleBridge(),
       },
     ],
   }

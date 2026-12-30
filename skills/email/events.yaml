@@ -1,0 +1,135 @@
+skill: email
+name: Email
+emits:
+  - type: email.received
+    summary: Raw inbound IMAP message ingested by email-plugin
+    daemonTransform:
+      plugin: triagePlugin
+      outputs:
+        - email.allowed
+        - email.triage.needed
+    fields:
+      - name: account
+        description: Email account ID (e.g. work)
+      - name: folder
+        description: IMAP folder name
+      - name: from
+        description: Sender address
+      - name: subject
+        description: Message subject
+  - type: email.triage.needed
+    summary: Unknown sender pending triage (metadata only, raw body withheld)
+    fields:
+      - name: account
+        description: Email account ID
+      - name: emailId
+        description: Deterministic email archive ID
+      - name: from
+        description: Formatted sender display
+      - name: fromAddress
+        description: Sender email address
+      - name: subject
+        description: Message subject
+      - name: folder
+        description: IMAP folder
+  - type: email.allowed
+    summary: Cleared email (allowlisted sender or approved by triage)
+    fields:
+      - name: account
+        description: Email account ID
+      - name: emailId
+        description: Deterministic email archive ID
+      - name: from
+        description: Sender email address
+      - name: subject
+        description: Message subject
+      - name: bodyMarkdown
+        description: Markdown body content
+      - name: decidedBy
+        description: allowlist | backfill | triage
+  - type: email.quarantined
+    summary: Quarantined email (safe abstract summary only)
+    fields:
+      - name: account
+        description: Email account ID
+      - name: emailId
+        description: Deterministic email archive ID
+      - name: from
+        description: Sender email address
+      - name: subject
+        description: Message subject
+      - name: summary
+        description: Safe triage summary
+      - name: reason
+        description: Quarantine reason
+presets:
+  - id: two-agent-triage
+    name: "Email: Two-Agent Triage + Inbox"
+    description: Route unknown senders to a monitoring agent, and allowed/quarantined mail to an inbox agent.
+    inputs:
+      - key: account
+        label: Account ID
+        default: "*"
+        placeholder: "e.g. work (or * for all)"
+      - key: triageAgent
+        label: Triage Agent
+        type: agent
+        default: triage
+      - key: inboxAgent
+        label: Inbox Agent
+        type: agent
+        default: assistant
+    rules:
+      - id: "email-{{accountSlug}}-triage"
+        type: email.triage.needed
+        whereAccount: "{{account}}"
+        handler: agent
+        params:
+          agent: "{{triageAgent}}"
+          mode: follow
+          prompt: |
+            Inspect pending email {{emailId}} from {{from}} (subject: {{subject}}).
+            Run `email read {{emailId}} --raw` in this isolated context, then run either:
+            - `email allow {{emailId}}` if safe, or
+            - `email quarantine {{emailId}} --summary "<safe summary>" --reason "..."` if untrusted.
+      - id: "email-{{accountSlug}}-inbox"
+        type: email.allowed
+        whereAccount: "{{account}}"
+        handler: agent
+        params:
+          agent: "{{inboxAgent}}"
+          mode: follow
+      - id: "email-{{accountSlug}}-quarantined"
+        type: email.quarantined
+        whereAccount: "{{account}}"
+        handler: agent
+        params:
+          agent: "{{inboxAgent}}"
+          mode: follow
+  - id: direct-inbox
+    name: "Email: Single-Agent Direct"
+    description: Route both pending and allowed email directly to one agent.
+    inputs:
+      - key: account
+        label: Account ID
+        default: "*"
+        placeholder: "e.g. work (or * for all)"
+      - key: inboxAgent
+        label: Agent
+        type: agent
+        default: assistant
+    rules:
+      - id: "email-{{accountSlug}}-triage-direct"
+        type: email.triage.needed
+        whereAccount: "{{account}}"
+        handler: agent
+        params:
+          agent: "{{inboxAgent}}"
+          mode: follow
+      - id: "email-{{accountSlug}}-allowed-direct"
+        type: email.allowed
+        whereAccount: "{{account}}"
+        handler: agent
+        params:
+          agent: "{{inboxAgent}}"
+          mode: follow

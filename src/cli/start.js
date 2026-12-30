@@ -1,4 +1,5 @@
 const defaultFs = require('node:fs')
+const path = require('node:path')
 const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
 const {
@@ -101,6 +102,16 @@ const handleStartCommand = async ({
     fs.mkdirSync(resolved.home, { recursive: true })
   }
 
+  let syncedLinks = null
+  if (loader.syncAgentLinks) {
+    try {
+      syncedLinks = loader.syncAgentLinks(agentId, flags)
+    } catch (err) {
+      stderr(`Error: ${err.message}`)
+      return 1
+    }
+  }
+
   const contextResult = resolveAgentContext({
     contextManager,
     agent: agentId,
@@ -131,11 +142,20 @@ const handleStartCommand = async ({
     env.COMPACT_TOKENS = String(ag.compactTokens)
   }
 
-  const skills = loader.resolveSkillPath
-    ? (resolved.skills || [])
-        .map((s) => loader.resolveSkillPath(s, resolved.home))
-        .filter(Boolean)
-    : []
+  let skills = []
+  if (syncedLinks && resolved.home) {
+    const cwdMatchesHome =
+      path.resolve(context.cwd) === path.resolve(resolved.home)
+    skills = cwdMatchesHome
+      ? []
+      : (syncedLinks.skills || []).map((name) =>
+          path.join(resolved.home, '.agents', 'skills', name),
+        )
+  } else if (loader.resolveSkillPath) {
+    skills = (resolved.skills || [])
+      .map((s) => loader.resolveSkillPath(s, resolved.home))
+      .filter(Boolean)
+  }
   const extensions = loader.resolveExtensionPath
     ? (resolved.extensions || [])
         .map((e) => loader.resolveExtensionPath(e, resolved.home))
@@ -169,6 +189,7 @@ const handleStartCommand = async ({
       maxContextTokens: flags['max-context-tokens'],
       compaction: resolved.compaction,
       contextRoots: resolved.contextRoots,
+      promptFiles: resolved.promptFiles || [],
       instructions: resolved.instructions,
       interactive,
       sessionTracker: tracker,

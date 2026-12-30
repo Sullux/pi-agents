@@ -13,6 +13,14 @@ const {
 } = require('./bridgeRunner')
 const { dispatchOutboundMessage } = require('./routing')
 const { TelegramStore } = require('./store')
+const {
+  buildNewBotDeepLink,
+  generatePairingCode,
+  persistPairedUserId,
+  pollForPairingCode,
+  sendManagedBotPromptButton,
+  telegramJsonCall,
+} = require('./onboarding')
 
 const VALUE_REQUIRED_FLAGS = new Set([
   'config',
@@ -39,6 +47,11 @@ const VALUE_REQUIRED_FLAGS = new Set([
   'thread-id',
   'action',
   'from',
+  'manager-token',
+  'manager-username',
+  'supergroup',
+  'username',
+  'timeout',
 ])
 
 const MULTI_VALUE_FLAGS = new Set(['allow-user', 'file', 'voice', 'photo'])
@@ -220,6 +233,91 @@ const TelegramCli = ({
       env,
     })
 
+    if (cmd === 'setup') {
+      const raw = { ...(config.raw || {}) }
+      if (flags['manager-token']) {
+        const mgr = { ...(raw.managerBot || {}), id: 'manager' }
+        mgr.token = String(flags['manager-token'])
+        if (flags['manager-username']) {
+          mgr.username = String(flags['manager-username']).replace(/^@/, '')
+        } else if (!mgr.username) {
+          try {
+            const me = await telegramJsonCall({
+              token: mgr.token,
+              method: 'getMe',
+            })
+            if (me?.username) mgr.username = me.username
+          } catch {}
+        }
+        raw.managerBot = mgr
+      }
+      if (flags.supergroup !== undefined) {
+        const sg = Number(flags.supergroup)
+        if (!Number.isFinite(sg) || sg >= 0) {
+          stderr(
+            '--supergroup must be a negative Telegram chat ID (e.g. -1001234567890)\n',
+          )
+          return 1
+        }
+        raw.supergroupChatId = sg
+      }
+      if (flags['allow-user']?.length) {
+        const existing = Array.isArray(raw.defaultAllowedUserIds)
+          ? raw.defaultAllowedUserIds.map(Number).filter(Number.isFinite)
+          : []
+        const add = flags['allow-user']
+          .flatMap((v) => String(v).split(','))
+          .map((v) => Number(v.trim()))
+          .filter((v) => Number.isFinite(v) && v > 0)
+        raw.defaultAllowedUserIds = [...new Set([...existing, ...add])]
+      }
+      const savedPath = saveTelegramConfig({
+        configPath: config.configPath,
+        data: raw,
+      })
+      stdout(
+        flags.json
+          ? `${JSON.stringify({ ok: true, configPath: savedPath, raw }, null, 2)}\n`
+          : `Updated Telegram profile settings (${savedPath})\n`,
+      )
+      return 0
+    }
+
+    if (cmd === 'pair') {
+      const bot = flags.bot
+        ? selectBot(config, flags.bot)
+        : config.managerBot || config.bots[0] || null
+      if (!bot?.token) {
+        stderr('No bot token configured to pair against.\n')
+        return 1
+      }
+      const code = generatePairingCode()
+      const timeoutMs = Number(flags.timeout || 60) * 1000
+      stdout(
+        `Send '/pair ${code}' to ${bot.username ? `@${bot.username}` : `bot '${bot.id}'`} in Telegram...\n`,
+      )
+      const hit = await pollForPairingCode({
+        token: bot.token,
+        code,
+        timeoutMs,
+      })
+      if (!hit) {
+        stderr('Pairing timed out with no matching /pair message.\n')
+        return 1
+      }
+      const saved = persistPairedUserId({
+        configPath: config.configPath,
+        userId: hit.userId,
+        botId: bot.id,
+      })
+      stdout(
+        flags.json
+          ? `${JSON.stringify({ ok: true, ...hit, ...saved }, null, 2)}\n`
+          : `Paired user ${hit.username ? `@${hit.username} ` : ''}(${hit.userId}) into defaultAllowedUserIds\n`,
+      )
+      return 0
+    }
+
     if (cmd === 'bot') {
       const sub = positionals[1] || 'list'
       if (sub === 'list') {
@@ -286,6 +384,49 @@ const TelegramCli = ({
           flags.json
             ? `${JSON.stringify({ ok: true, configPath: savedPath, bot: entry }, null, 2)}\n`
             : `Configured Telegram bot '${botId}' -> agent '${entry.agent}' (${savedPath})\n`,
+        )
+        return 0
+      }
+
+      if (sub === 'mint') {
+        const agent = toSlug(positionals[2] || flags.agent || '')
+        if (!agent) {
+          stderr(
+            'Usage: telegram bot mint <agent> [--username <bot_username>]\n',
+          )
+          return 1
+        }
+        const mgr = config.managerBot
+        if (!mgr?.token || !mgr?.username) {
+          stderr(
+            'Manager bot is not configured with token + username. Run: telegram setup --manager-token <tok> --manager-username <user>\n',
+          )
+          return 1
+        }
+        const suggestedUsername = String(
+          flags.username ||
+            `${agent}_${mgr.username.replace(/_bot$/i, '')}_bot`,
+        ).replace(/^@/, '')
+        const deepLink = buildNewBotDeepLink({
+          managerUsername: mgr.username,
+          suggestedUsername,
+          suggestedName: agent,
+        })
+        const chatId = flags.to
+          ? Number(flags.to)
+          : config.defaultAllowedUserIds[0] || mgr.allowedUserIds[0] || null
+        if (chatId) {
+          await sendManagedBotPromptButton({
+            token: mgr.token,
+            chatId,
+            suggestedUsername,
+            suggestedName: agent,
+          }).catch(() => {})
+        }
+        stdout(
+          flags.json
+            ? `${JSON.stringify({ ok: true, agent, suggestedUsername, deepLink, sentButtonTo: chatId }, null, 2)}\n`
+            : `Open or tap the Telegram button to mint @${suggestedUsername}:\n  ${deepLink}\n`,
         )
         return 0
       }

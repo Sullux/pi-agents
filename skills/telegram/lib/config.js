@@ -70,22 +70,43 @@ const normalizeBotConfig = (raw = {}, defaults = {}, env = process.env) => {
   const token =
     resolveConfigValue(raw.token, env) ||
     (raw.tokenEnv ? String(env[raw.tokenEnv] || '') : '')
-  const allowedUserIds = (
+  const rawAllowed = (
     Array.isArray(raw.allowedUserIds) ? raw.allowedUserIds : []
   )
     .map((uid) => Number(uid))
     .filter((uid) => Number.isFinite(uid))
+  const defaultAllowed = Array.isArray(defaults.defaultAllowedUserIds)
+    ? defaults.defaultAllowedUserIds
+    : []
+  const allowedUserIds = [...new Set([...defaultAllowed, ...rawAllowed])]
+  const role = raw.role ? String(raw.role) : 'agent'
+  const isManager = role === 'manager' || Boolean(raw.canManageBots)
 
   return {
     id,
-    agent: toSlug(raw.agent || id) || id,
+    role,
+    agent: raw.agent === null ? null : toSlug(raw.agent || id) || id,
     token,
     ...(raw.tokenEnv ? { tokenEnv: String(raw.tokenEnv) } : {}),
     username: raw.username ? String(raw.username) : null,
     allowedUserIds,
+    canManageBots: isManager,
+    allowPairing:
+      raw.allowPairing !== undefined ? Boolean(raw.allowPairing) : isManager,
+    ignoreGroupInbound:
+      raw.ignoreGroupInbound !== undefined
+        ? Boolean(raw.ignoreGroupInbound)
+        : !isManager && Boolean(defaults.supergroupChatId),
+    ...(Array.isArray(raw.allowedGroupChatIds)
+      ? {
+          allowedGroupChatIds: raw.allowedGroupChatIds
+            .map((x) => Number(x))
+            .filter((x) => Number.isFinite(x)),
+        }
+      : {}),
     topicMode: ['lazy', 'always', 'off'].includes(raw.topicMode)
       ? raw.topicMode
-      : defaults.topicMode || 'lazy',
+      : defaults.topicMode || 'off',
     pollTimeoutSec:
       typeof raw.pollTimeoutSec === 'number'
         ? raw.pollTimeoutSec
@@ -95,9 +116,7 @@ const normalizeBotConfig = (raw = {}, defaults = {}, env = process.env) => {
       typeof raw.maxInlineCodeChars === 'number'
         ? raw.maxInlineCodeChars
         : (defaults.maxInlineCodeChars ?? 2000),
-    defaultContext: raw.defaultContext
-      ? String(raw.defaultContext)
-      : 'Telegram',
+    defaultContext: raw.defaultContext ? String(raw.defaultContext) : null,
     defaultCwd: raw.defaultCwd ? String(raw.defaultCwd) : null,
     autoCreateContexts: raw.autoCreateContexts !== false,
     autoReply:
@@ -135,10 +154,29 @@ const loadTelegramConfig = ({
     }
   }
 
+  const defaultAllowedUserIds = (
+    Array.isArray(fileData.defaultAllowedUserIds)
+      ? fileData.defaultAllowedUserIds
+      : []
+  )
+    .map((uid) => Number(uid))
+    .filter((uid) => Number.isFinite(uid) && uid > 0)
+
+  const supergroupChatId =
+    fileData.supergroupChatId !== undefined &&
+    fileData.supergroupChatId !== null &&
+    fileData.supergroupChatId !== ''
+      ? Number(fileData.supergroupChatId)
+      : null
+
   const defaults = {
+    defaultAllowedUserIds,
+    supergroupChatId: Number.isFinite(supergroupChatId)
+      ? supergroupChatId
+      : null,
     topicMode: ['lazy', 'always', 'off'].includes(fileData.topicMode)
       ? fileData.topicMode
-      : 'lazy',
+      : 'off',
     pollTimeoutSec:
       typeof fileData.pollTimeoutSec === 'number'
         ? fileData.pollTimeoutSec
@@ -155,12 +193,42 @@ const loadTelegramConfig = ({
     .map((b) => normalizeBotConfig(b, defaults, env))
     .filter(Boolean)
 
+  let managerBot = null
+  if (fileData.managerBot && typeof fileData.managerBot === 'object') {
+    managerBot = normalizeBotConfig(
+      {
+        id: fileData.managerBot.id || 'manager',
+        agent: null,
+        role: 'manager',
+        canManageBots: true,
+        allowPairing: true,
+        ignoreGroupInbound: false,
+        ...fileData.managerBot,
+      },
+      defaults,
+      env,
+    )
+    if (
+      managerBot &&
+      managerBot.token &&
+      !bots.some((b) => b.id === managerBot.id)
+    ) {
+      bots.push(managerBot)
+    }
+  } else {
+    managerBot =
+      bots.find((b) => b.id === fileData.managerBotId) ||
+      bots.find((b) => b.role === 'manager' || b.canManageBots) ||
+      null
+  }
+
   return {
     telegramHome,
     configPath: loadedFrom || defaultPath,
     loadedFrom,
     raw: fileData,
     ...defaults,
+    managerBot,
     filesDir: fileData.filesDir ? path.resolve(fileData.filesDir) : null,
     bots,
     bridgePidPath: path.join(telegramHome, 'bridge.pid'),

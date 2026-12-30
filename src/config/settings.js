@@ -10,6 +10,7 @@ const {
   mergeList,
   mergeEnv,
 } = require('./template')
+const { GroupStore } = require('../groups/store')
 
 const SCALAR_FIELDS = [
   'name',
@@ -20,7 +21,15 @@ const SCALAR_FIELDS = [
   'context',
   'cwd',
 ]
-const LIST_FIELDS = ['skills', 'extensions', 'contextRoots', 'instructions']
+const LIST_FIELDS = [
+  'groups',
+  'resources',
+  'prompts',
+  'skills',
+  'extensions',
+  'contextRoots',
+  'instructions',
+]
 const COMPACTION_SCALARS = [
   'thresholdTokens',
   'maxContextTokens',
@@ -42,6 +51,12 @@ const normalizeCliFlags = (flags = {}) => {
   if (flags.home) out.home = String(flags.home)
   if (flags.context) out.context = String(flags.context)
   if (flags.cwd) out.cwd = String(flags.cwd)
+  if (flags.group) {
+    out.groups = String(flags.group)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
   if (flags.skill) {
     out.skills = String(flags.skill)
       .split(',')
@@ -169,6 +184,10 @@ const SettingsResolver = ({
       home: canonicalId ? path.join(agentsRoot, canonicalId) : null,
       context: null,
       cwd: null,
+      groups: [],
+      resources: [],
+      prompts: [],
+      promptFiles: [],
       skills: [],
       extensions: [],
       contextRoots: [],
@@ -221,6 +240,31 @@ const SettingsResolver = ({
     let explicitTokensLayer = -1
     let explicitPercentLayer = -1
 
+    // Collect effective groups across templates -> profile -> agent -> cli
+    let collectedGroups = []
+    for (const t of templateChain) {
+      if (t.data?.groups !== undefined) {
+        collectedGroups = mergeList(collectedGroups, t.data.groups).values
+      }
+    }
+    if (profileLayer.data?.groups !== undefined) {
+      collectedGroups = mergeList(
+        collectedGroups,
+        profileLayer.data.groups,
+      ).values
+    }
+    if (agentData?.groups !== undefined) {
+      collectedGroups = mergeList(collectedGroups, agentData.groups).values
+    }
+    if (cliData?.groups !== undefined) {
+      collectedGroups = mergeList(collectedGroups, cliData.groups).values
+    }
+
+    const groupStore = GroupStore({ fs, agentsRoot, homeDir })
+    const loadedGroups = collectedGroups
+      .map((gRef) => groupStore.loadGroup(gRef))
+      .filter(Boolean)
+
     const layers = [
       ...templateChain.map((t) => ({
         layer: `template:${t.name}`,
@@ -236,6 +280,11 @@ const SettingsResolver = ({
             },
           ]
         : []),
+      ...loadedGroups.map((g) => ({
+        layer: `group:${g.slug}`,
+        source: g.yamlPath,
+        data: g.data,
+      })),
       ...(agentLoaded || Object.keys(agentData).length
         ? [
             {
@@ -344,6 +393,30 @@ const SettingsResolver = ({
     if (explicitPercentLayer > explicitTokensLayer) {
       resolved.compaction.explicitMode = 'percent'
     }
+
+    const promptFileSet = new Set()
+    const resolvedPromptFiles = []
+    for (const g of loadedGroups) {
+      for (const pf of groupStore.resolvePromptFiles(g)) {
+        if (!promptFileSet.has(pf)) {
+          promptFileSet.add(pf)
+          resolvedPromptFiles.push(pf)
+        }
+      }
+    }
+    if (resolved.home && Array.isArray(agentData.prompts)) {
+      for (const p of agentData.prompts) {
+        const expanded = expandHome(String(p), homeDir)
+        const abs = path.isAbsolute(expanded)
+          ? path.resolve(expanded)
+          : path.resolve(resolved.home, expanded)
+        if (!promptFileSet.has(abs)) {
+          promptFileSet.add(abs)
+          resolvedPromptFiles.push(abs)
+        }
+      }
+    }
+    resolved.promptFiles = resolvedPromptFiles
 
     if (resolved.home) {
       const homeExcluded = (agentData.contextRoots || []).some(

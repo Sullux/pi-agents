@@ -255,9 +255,9 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       assert.equal(tui.state.activeItemId, 'live')
       assert.equal(tui.state.entries.length, 2)
 
-      // Move down in menu (`j`) -> highlights Contexts and previews Contexts
+      // Move down in menu (`j`) -> highlights Logs and previews Logs (Contexts removed)
       stdin.emit('data', 'j')
-      assert.equal(tui.state.activeItemId, 'contexts')
+      assert.equal(tui.state.activeItemId, 'logs')
       stdin.emit('data', 'k')
       assert.equal(tui.state.activeItemId, 'live')
 
@@ -870,8 +870,8 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       stdin.emit('data', '\t')
       await new Promise((r) => setImmediate(r))
       stdin.emit('data', 'alice@example.com')
-      // Tab 6 times: agent -> allowSend -> imapHost -> imapPort -> imapUser -> imapPass
-      for (let i = 0; i < 6; i++) {
+      // Tab 5 times: allowSend -> imapHost -> imapPort -> imapUser -> imapPass
+      for (let i = 0; i < 5; i++) {
         stdin.emit('data', '\t')
         await new Promise((r) => setImmediate(r))
       }
@@ -958,6 +958,343 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       assert.ok(renderedRestart.includes('work (alice@example.com)'))
     } finally {
       await tui2.stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('scopes Email to profile, Telegram to relevant agents with Enter opening Bot form, and edits Workflows & Presets in Events TUI', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tui-workflows-'))
+    const profileRoot = path.join(tmp, 'work')
+    fs.mkdirSync(path.join(profileRoot, '.page', 'agents'), { recursive: true })
+    fs.writeFileSync(
+      path.join(profileRoot, '.page', 'agents', 'triage.yaml'),
+      'name: Triage\n',
+    )
+    fs.writeFileSync(
+      path.join(profileRoot, '.page', 'agents', 'aria.yaml'),
+      'name: Aria\n',
+    )
+
+    const loader = {
+      profileRoot,
+      agentsRoot: profileRoot,
+      activeProfileName: 'work',
+      activeProfile: { path: profileRoot },
+      profile: {
+        getProfileYamlPath: () =>
+          path.join(profileRoot, '.page', 'profile.yaml'),
+      },
+      agent: {
+        listEntries: () => [
+          { slug: 'triage', name: 'Triage' },
+          { slug: 'aria', name: 'Aria' },
+        ],
+      },
+      getTemplateSearchDirs: () => [],
+      resolveAgentSettings: () => ({ resolved: {}, provenance: {} }),
+    }
+
+    const { stdin, stdout } = createMockStreams()
+    const tui = createPageTui({
+      loader,
+      tracker: { listSessions: () => [] },
+      contextManager: { list: () => ({ active: null, contexts: [] }) },
+      execFileImpl: (_b, _a, _o, cb) => cb(null, ''),
+      homeDir: tmp,
+      repoRoot: path.resolve(__dirname, '../..'),
+      stdin,
+      stdout,
+    })
+
+    try {
+      await tui.start({ poll: false })
+      await new Promise((r) => setTimeout(r, 20))
+
+      const emailPlugin = tui.plugins.find((p) => p.id === 'email')
+      const tgPlugin = tui.plugins.find((p) => p.id === 'telegram')
+      assert.deepEqual(emailPlugin.scopes, ['profile'])
+      assert.equal(
+        emailPlugin.isRelevant({ level: 'agent', agent: { slug: 'aria' } }),
+        false,
+      )
+      assert.equal(
+        tgPlugin.isRelevant({ level: 'agent', agent: { slug: 'aria' } }),
+        false,
+      )
+
+      // Open Global Profile -> jump to Telegram (`g t`) -> verify checklist + `o` Setup + `j j j Enter` Add Agent
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'g')
+      stdin.emit('data', 't')
+      await new Promise((r) => setTimeout(r, 20))
+      const tgText = JSON.stringify(
+        tgPlugin.renderMain({
+          width: 90,
+          height: 24,
+          scope: { level: 'profile', profile: 'work' },
+        }),
+      )
+      assert.ok(tgText.includes('Setup Checklist'))
+      assert.ok(tgText.includes('Manager Bot'))
+      assert.ok(tgText.includes('Account Pairing'))
+      assert.ok(tgText.includes('Rooms Supergroup'))
+      assert.ok(tgText.includes('Configured Agents'))
+      assert.ok(!tgText.includes('Configured Bots'))
+
+      // `o` opens Setup form
+      stdin.emit('data', 'o')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.state.mode, 'edit')
+      assert.equal(tui.app.ctx.focusedId, 'tgSetup_managerToken')
+      stdin.emit('data', '\x1b')
+      await new Promise((r) => setImmediate(r))
+
+      // Move cursor to Configured Agents (3 steps down) and Enter -> opens Add Agent form
+      stdin.emit('data', 'j')
+      stdin.emit('data', 'j')
+      stdin.emit('data', 'j')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.state.mode, 'edit')
+      assert.equal(tui.app.ctx.focusedId, 'tgForm_id')
+      stdin.emit('data', '\x1b')
+      await new Promise((r) => setImmediate(r))
+
+      // Jump to Events (`g e`) -> create workflow rule via `n` -> write hooks/<id>.yaml
+      stdin.emit('data', 'g')
+      stdin.emit('data', 'e')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'n')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'evForm_id')
+      stdin.emit('data', 'work-inbox')
+      stdin.emit('data', '\t') // enabled
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', '\t') // type
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'email.allowed')
+      stdin.emit('data', '\t') // where
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'account=work')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+
+      const rulePath = path.join(
+        profileRoot,
+        '.page',
+        'events',
+        'hooks',
+        'work-inbox.yaml',
+      )
+      assert.ok(fs.existsSync(rulePath))
+      const savedRule = fs.readFileSync(rulePath, 'utf8')
+      assert.ok(savedRule.includes('type: email.allowed'))
+      assert.ok(savedRule.includes('account=work'))
+      assert.ok(savedRule.includes('handler: agent'))
+
+      // Toggle rule disabled with Space
+      stdin.emit('data', ' ')
+      await new Promise((r) => setTimeout(r, 20))
+      assert.ok(fs.readFileSync(rulePath, 'utf8').includes('enabled: false'))
+
+      // Open Presets (`p`) and stamp Email Two-Agent Triage + Inbox preset (`Enter`)
+      stdin.emit('data', 'p')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+
+      const hooksDir = path.join(profileRoot, '.page', 'events', 'hooks')
+      const files = fs.readdirSync(hooksDir)
+      assert.ok(files.includes('email-all-triage.yaml'))
+      assert.ok(files.includes('email-all-inbox.yaml'))
+      assert.ok(files.includes('email-all-quarantined.yaml'))
+    } finally {
+      await tui.stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('manages Groups and Logical Resources in TUI (`g p`), toggles agent group membership, and rotates Live session', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tui-groups-'))
+    const homeDir = path.join(tmp, 'home')
+    const vaultDir = path.join(tmp, 'my-vault')
+    fs.mkdirSync(vaultDir, { recursive: true })
+
+    const { ConfigLoader } = require('../../src/config')
+    const { ContextManager } = require('../../src/context')
+    const loader = ConfigLoader({ homeDir })
+    loader.agent.create('Alpha')
+    const contextManager = ContextManager({ agentsRoot: loader.agentsRoot })
+    const initialCtx = contextManager.create('alpha', 'Default', {
+      activate: true,
+    }).context
+
+    const { stdin, stdout } = createMockStreams()
+    stdout.rows = 24
+    const tui = createPageTui({
+      loader,
+      tracker: { listSessions: () => [] },
+      contextManager,
+      execFileImpl: (_b, _a, _o, cb) => cb(null, ''),
+      homeDir,
+      repoRoot: path.resolve(__dirname, '../..'),
+      stdin,
+      stdout,
+    })
+
+    try {
+      await tui.start({ poll: false })
+      await new Promise((r) => setTimeout(r, 20))
+
+      // Contexts plugin is gone; Groups plugin is registered
+      assert.equal(
+        tui.plugins.some((p) => p.id === 'contexts'),
+        false,
+      )
+      assert.equal(
+        tui.plugins.some((p) => p.id === 'groups'),
+        true,
+      )
+
+      // Open Alpha -> go to Live -> press Shift+N to rotate session
+      stdin.emit('data', 'j')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(tui.state.selectedAgentSlug, 'alpha')
+      stdin.emit('data', '\r') // focus Live mainPane
+      stdin.emit('data', 'N') // Shift+N -> rotateSession
+      await new Promise((r) => setTimeout(r, 30))
+      const rotatedCtx = contextManager.getActive('alpha')
+      assert.notEqual(rotatedCtx.sessionFile, initialCtx.sessionFile)
+
+      // Jump to Groups (`g p`) -> create group via `n`, resource via `r`, toggle membership via Space
+      stdin.emit('data', 'g')
+      stdin.emit('data', 'p')
+      await new Promise((r) => setTimeout(r, 20))
+      stdin.emit('data', 'n')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'grpNameInput')
+      stdin.emit('data', 'Senior SDE')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.ok(loader.groupStore.loadGroup('senior-sde'))
+
+      stdin.emit('data', 'r')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'resNameInput')
+      stdin.emit('data', 'obsidian')
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'resPathInput')
+      stdin.emit('data', vaultDir)
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(loader.groupStore.loadResources().obsidian, vaultDir)
+
+      // Space toggles membership on Alpha for Senior SDE
+      stdin.emit('data', ' ')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.deepEqual(loader.agent.load('alpha').groups, ['senior-sde'])
+
+      // Enter opens the in-TUI Group Editor for senior-sde
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(tui.state.focusRing, 'main')
+
+      // Edit Working Dir (row 1: field:cwd)
+      stdin.emit('data', 'j')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'grpInlineInput')
+      stdin.emit('data', vaultDir)
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(loader.groupStore.loadGroup('senior-sde').data.cwd, vaultDir)
+
+      // Move to Thinking (row 4: field:thinking) and cycle with Space -> 'off'
+      stdin.emit('data', 'j') // template
+      stdin.emit('data', 'j') // model
+      stdin.emit('data', 'j') // thinking
+      stdin.emit('data', ' ')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(
+        loader.groupStore.loadGroup('senior-sde').data.thinking,
+        'off',
+      )
+
+      // Move to Resources -> obsidian (rows: 5=tokens, 6=pct, 7=obsidian) and toggle with Space
+      stdin.emit('data', 'j') // tokens
+      stdin.emit('data', 'j') // pct
+      stdin.emit('data', 'j') // obsidian
+      stdin.emit('data', ' ')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.deepEqual(
+        loader.groupStore.loadGroup('senior-sde').data.resources,
+        ['obsidian'],
+      )
+      const alphaHome = path.join(loader.agentsRoot, 'alpha')
+      assert.equal(
+        fs.lstatSync(path.join(alphaHome, 'obsidian')).isSymbolicLink(),
+        true,
+      )
+
+      // Move past '+ Register Resource' to Skills and toggle first skill
+      stdin.emit('data', 'j') // + Register Resource
+      stdin.emit('data', 'j') // first skill (coordinate)
+      stdin.emit('data', ' ')
+      await new Promise((r) => setTimeout(r, 30))
+      const savedSkills = loader.groupStore.loadGroup('senior-sde').data.skills
+      assert.equal(savedSkills.length, 1)
+      assert.equal(
+        fs
+          .lstatSync(path.join(alphaHome, '.agents', 'skills', savedSkills[0]))
+          .isSymbolicLink(),
+        true,
+      )
+
+      // Move to '+ Add Env Var' via catalog lookup, add VAULT_KEY with Ctrl+E -> { env: 'MY_SECRET' }
+      const {
+        buildGroupEditorItems,
+      } = require('../../src/tui/plugins/groups/catalog')
+      const editorItems = buildGroupEditorItems({
+        store: loader.groupStore,
+        group: loader.groupStore.loadGroup('senior-sde'),
+        loader,
+        runtime: tui.runtime,
+        homeDir,
+        repoRoot: path.resolve(__dirname, '../..'),
+      })
+      const curSkillIdx = editorItems.findIndex((i) => i.kind === 'skillToggle')
+      const addEnvIdx = editorItems.findIndex((i) => i.kind === 'addEnv')
+      for (let k = curSkillIdx; k < addEnvIdx; k++) stdin.emit('data', 'j')
+      await new Promise((r) => setImmediate(r))
+      assert.ok(
+        (tui.app.ctx.elementById('groupEditorScroll')?.effectiveScroll || 0) >
+          0,
+      )
+      stdin.emit('data', '\r')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'grpEnvKeyInput')
+      stdin.emit('data', 'VAULT_KEY')
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'grpEnvValInput')
+      stdin.emit('data', '\x05') // Ctrl+E toggles env mode
+      stdin.emit('data', 'MY_SECRET')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.deepEqual(loader.groupStore.loadGroup('senior-sde').data.env, {
+        VAULT_KEY: { env: 'MY_SECRET' },
+      })
+
+      // Esc exits Group Editor back to Groups list while staying in Ring 2 ('main')
+      stdin.emit('data', '\x1b')
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(tui.state.focusRing, 'main')
+      assert.equal(tui.state.activeItemId, 'groups')
+    } finally {
+      await tui.stop()
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })

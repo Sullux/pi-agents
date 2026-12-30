@@ -134,10 +134,19 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
         inner: [
           {
             type: 'text',
-            text: ` Live: ${scope.context?.title || scope.context?.slug || 'default'}`,
+            text: ` Live: ${scope.agent.slug}`,
             fg: THEME.cyan,
             bold: true,
             width: 'fill',
+          },
+          {
+            type: 'text',
+            text: '[N: New Session] ',
+            fg: THEME.muted,
+            onClick: (_ctx, ev) => {
+              ev?.stopPropagation?.()
+              runtime?.rotateSession?.(scope.agent.slug)
+            },
           },
           {
             type: 'text',
@@ -245,10 +254,13 @@ const renderSessionPane = ({ state, runtime, setFocus, redraw }) => {
                 onSubmit: (_ctx, { value }) => {
                   const text = String(value || '').trim()
                   if (!text) return
+                  if (text === '/new') {
+                    runtime?.rotateSession?.(scope.agent.slug)
+                    return
+                  }
                   state.stickyScroll = true
                   runtime?.dispatchAgent?.({
                     agent: scope.agent.slug,
-                    context: scope.context?.slug,
                     op: state.composerMode,
                     message: text,
                   })

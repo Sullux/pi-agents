@@ -1,0 +1,45 @@
+skill: telegram
+name: Telegram
+emits:
+  - type: coms.interaction.emitted
+    summary: Inbound or outbound Telegram/coms message
+    fields:
+      - name: channel
+        description: Channel type (e.g. telegram)
+      - name: interactionId
+        description: Interaction ID
+      - name: conversationId
+        description: Conversation / topic ID
+      - name: text
+        description: Message text
+      - name: senderName
+        description: Sender display name
+  - type: telegram.context.bound
+    summary: Telegram chat/topic bound to a page agent context
+    fields:
+      - name: botId
+        description: Bot ID
+      - name: agent
+        description: Bound agent slug
+      - name: context
+        description: Bound context slug
+      - name: contextTitle
+        description: Topic / context title
+  - type: telegram.pairing.requested
+    summary: Inbound /pair request from an un-allowlisted Telegram user
+    fields:
+      - name: botId
+        description: Bot ID
+      - name: fromUserId
+        description: Telegram numeric user ID
+      - name: code
+        description: Pairing code
+  - type: telegram.managed_bot.updated
+    summary: New managed bot created via Manager Bot
+    fields:
+      - name: botId
+        description: Manager bot ID
+      - name: username
+        description: New bot username
+      - name: token
+        description: Managed bot API token

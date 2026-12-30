@@ -1,8 +1,32 @@
+const { exec } = require('node:child_process')
 const {
   extractAssistantText,
   isEditTool,
   buildTurnResult,
 } = require('./telemetry')
+
+const defaultRunPullCommand = (command) =>
+  new Promise((resolve, reject) => {
+    exec(command, { maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        reject(new Error(stderr?.trim() || err.message))
+        return
+      }
+      const trimmed = String(stdout || '').trim()
+      if (!trimmed) {
+        resolve({ skip: true })
+        return
+      }
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (parsed && typeof parsed === 'object') {
+          resolve(parsed)
+          return
+        }
+      } catch {}
+      resolve({ message: trimmed, hasMore: false })
+    })
+  })
 
 const BridgeCore = ({
   sendUserMessage,
@@ -10,8 +34,10 @@ const BridgeCore = ({
   switchSession = () => {},
   getInfo = () => ({}),
   isIdle = () => true,
+  runPullCommand = defaultRunPullCommand,
 } = {}) => {
   let busy = false
+  let shuttingDown = false
   let activeRun = null
   let midRunCompacting = false
   let contextSwitching = false
@@ -56,26 +82,89 @@ const BridgeCore = ({
     return currentFile !== targetFile
   }
 
+  const findCoalescedQueued = (coalesceKey) => {
+    if (!coalesceKey) return null
+    const idx = queue.findIndex(
+      (q) => !q.cancelled && q.op === 'follow' && q.coalesceKey === coalesceKey,
+    )
+    return idx >= 0 ? { item: queue[idx], position: idx + 1 } : null
+  }
+
+  const deliverItem = (item, message) => {
+    activeRun.message = message
+    sendUserMessage(message)
+    notifyWaiters(activeRun.waiters, {
+      event: 'dispatched',
+      id: item.id || null,
+      op: item.op,
+    })
+  }
+
+  const failActiveRun = (err) => {
+    const failed = activeRun
+    activeRun = null
+    busy = false
+    resolveWaiters(failed?.waiters || [], {
+      ok: false,
+      error: err?.message || String(err),
+    })
+    pumpQueue()
+  }
+
   const dispatchRun = (item) => {
     activeRun = createRun(item)
     busy = true
-    try {
-      sendUserMessage(item.message)
-      notifyWaiters(activeRun.waiters, {
-        event: 'dispatched',
-        id: item.id || null,
-        op: item.op,
-      })
-    } catch (err) {
-      const failed = activeRun
-      activeRun = null
-      busy = false
-      resolveWaiters(failed.waiters, {
-        ok: false,
-        error: err?.message || String(err),
-      })
-      pumpQueue()
+    if (!item.pullCommand) {
+      try {
+        deliverItem(item, item.message)
+      } catch (err) {
+        failActiveRun(err)
+      }
+      return
     }
+
+    Promise.resolve()
+      .then(() => runPullCommand(item.pullCommand))
+      .then((pulled) => {
+        if (shuttingDown || !activeRun) return
+        const msg = String(pulled?.message || '').trim()
+        if (pulled?.skip || !msg) {
+          const skipped = activeRun
+          activeRun = null
+          busy = false
+          resolveWaiters(skipped.waiters, {
+            ok: true,
+            skipped: true,
+            assistantText: '',
+            hadToolUse: false,
+            hadEdit: false,
+            isIdleExit: true,
+          })
+          pumpQueue()
+          return
+        }
+        if (
+          pulled?.hasMore &&
+          item.coalesceKey &&
+          !findCoalescedQueued(item.coalesceKey)
+        ) {
+          enqueue({
+            id: '',
+            op: 'follow',
+            message: '',
+            coalesceKey: item.coalesceKey,
+            pullCommand: item.pullCommand,
+            targetContext: item.targetContext,
+            waiters: [],
+            cancelled: false,
+          })
+        }
+        deliverItem(item, msg)
+      })
+      .catch((err) => {
+        if (shuttingDown) return
+        failActiveRun(err)
+      })
   }
 
   const pumpQueue = () => {
@@ -288,14 +377,39 @@ const BridgeCore = ({
     }
 
     if (op === 'follow') {
-      if (!String(message).trim()) {
+      const coalesceKey = req.coalesceKey ? String(req.coalesceKey) : null
+      const pullCommand = req.pullCommand ? String(req.pullCommand) : null
+      if (!String(message).trim() && !pullCommand) {
         respond({ ok: false, error: 'Follow message is required.' })
         return () => {}
+      }
+      if (coalesceKey) {
+        const existing = findCoalescedQueued(coalesceKey)
+        if (existing) {
+          if (pullCommand && !existing.item.pullCommand) {
+            existing.item.pullCommand = pullCommand
+          }
+          if (String(message).trim() && !existing.item.pullCommand) {
+            existing.item.message = message
+          }
+          if (shouldAwait) {
+            return attachQueuedWaiter(existing.item, respond, notify)
+          }
+          respond({
+            ok: true,
+            queued: true,
+            coalesced: true,
+            position: existing.position,
+          })
+          return () => {}
+        }
       }
       const item = {
         id,
         op: 'follow',
         message,
+        ...(coalesceKey ? { coalesceKey } : {}),
+        ...(pullCommand ? { pullCommand } : {}),
         targetContext,
         waiters: [],
         cancelled: false,
@@ -418,6 +532,7 @@ const BridgeCore = ({
   }
 
   const shutdown = () => {
+    shuttingDown = true
     const errPayload = { ok: false, error: 'Agent session shut down.' }
     if (activeRun) {
       resolveWaiters(activeRun.waiters, errPayload)

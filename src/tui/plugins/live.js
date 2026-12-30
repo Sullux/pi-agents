@@ -14,7 +14,6 @@ const LiveBuiltinPlugin =
 
     renderBadge: ({ height, selected, scope }) => {
       const ag = scope.agent || {}
-      const ctxName = scope.context?.title || scope.context?.slug || 'default'
       const dotFg = ag.busy
         ? THEME.yellow
         : ag.running
@@ -55,12 +54,12 @@ const LiveBuiltinPlugin =
             ? [
                 {
                   type: 'text',
-                  text: `  ctx: ${ctxName}`,
-                  fg: THEME.cyan,
+                  text: `  ${ag.model || 'default'} • ${state.entries.length} entries`,
+                  fg: THEME.muted,
                 },
                 {
                   type: 'text',
-                  text: `  ${ag.model || 'default'} • ${state.entries.length} entries`,
+                  text: `  [i] write  [N] new session`,
                   fg: THEME.muted,
                 },
               ]
@@ -82,6 +81,10 @@ const LiveBuiltinPlugin =
         state.focusRing = 'edit'
         state.mode = 'edit'
         setFocus?.('composerInput')
+        return true
+      }
+      if (stroke === 'shift+n') {
+        runtime?.rotateSession?.(state.selectedAgentSlug)
         return true
       }
       if (stroke === 'space' || stroke === 'enter') {

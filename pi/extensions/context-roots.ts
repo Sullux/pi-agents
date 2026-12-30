@@ -18,11 +18,13 @@ export default function (pi: ExtensionAPI) {
         : process.env.PAGE_AGENT_HOME
           ? [process.env.PAGE_AGENT_HOME]
           : []
+    const promptFiles = parseJsonArrayEnv(process.env.PAGE_PROMPT_FILES)
     const instructions = parseJsonArrayEnv(process.env.PAGE_INSTRUCTIONS)
 
     const computed = resolveComputedContextFiles({
       cwd: options.cwd || ctx.cwd || process.cwd(),
       contextRoots,
+      promptFiles,
       instructions,
     })
 

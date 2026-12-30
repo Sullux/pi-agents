@@ -60,7 +60,7 @@ const computeScope = (state) => {
           name: state.selectedContextSlug,
         }
       : null
-  const level = context ? 'context' : agent ? 'agent' : 'profile'
+  const level = agent ? 'agent' : 'profile'
   return {
     level,
     profile: state.profile,

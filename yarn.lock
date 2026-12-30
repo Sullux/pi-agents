@@ -73,10 +73,10 @@
     "@sullux/event-ontology" "^1.0.0"
     ajv "^8.20.0"
 
-"@sullux/event-engine-telegram-plugin@^1.0.0":
-  version "1.0.0"
-  resolved "https://registry.yarnpkg.com/@sullux/event-engine-telegram-plugin/-/event-engine-telegram-plugin-1.0.0.tgz#5981a8340d4988819b5f02e31e0c980c042beac2"
-  integrity sha512-DvyCU9iLC3NOaFhlB9ZzmjU5+SqAbPQmpL0Xbxlub0QCvhU9zpmd6K/kq1ojJZVmE7ms/7TQV3HzAHlevG/pjA==
+"@sullux/event-engine-telegram-plugin@^1.1.0":
+  version "1.1.0"
+  resolved "https://registry.yarnpkg.com/@sullux/event-engine-telegram-plugin/-/event-engine-telegram-plugin-1.1.0.tgz#3b325923f096d3976c996b6c9c1b6fad192d912c"
+  integrity sha512-w2L4f2CinmPDEWLJzDhTB+RAg01J7dCwSXmAY0YqgquEbvYTBCtMH5YHoHu1xZhukzpehXhYtm6zsmFSeTNujg==
   dependencies:
     "@sullux/event-engine" "^1.0.3"
     "@sullux/event-engine-communications-plugin" "^1.1.1"
@@ -115,10 +115,10 @@
   dependencies:
     "@sullux/markdown-compiler" "^2.0.5"
 
-"@sullux/tui@^1.2.0":
-  version "1.2.0"
-  resolved "https://registry.yarnpkg.com/@sullux/tui/-/tui-1.2.0.tgz#4a8475d0eea56dfb06e746c1332c9c8042835362"
-  integrity sha512-N3mm+A3TZYnmE9kkeDmFh5TTCc+aLdR2KgSIj9BZORgvDOGJhKohMHhhhjG9R95osLpmZT+/JOJiAeqmoNPP8A==
+"@sullux/tui@^1.2.1":
+  version "1.2.1"
+  resolved "https://registry.yarnpkg.com/@sullux/tui/-/tui-1.2.1.tgz#99154441cf11f6a5502c77249a1aea0385d84d71"
+  integrity sha512-AuqQ/wC3TA39k754l9bMl5SeKQLq2/MaAZb8dMeOcqo54lIzOxE7NrKgL8HJHxlePEugj1sD43hoIXXo/wHmCQ==
   dependencies:
     js-yaml "^4.1.0"
 

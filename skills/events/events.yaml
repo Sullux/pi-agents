@@ -1,0 +1,21 @@
+skill: events
+name: Events
+emits:
+  - type: schedule.fired
+    summary: Generic cron/interval schedule event from schedules-plugin
+    fields:
+      - name: scheduleId
+        description: Schedule ID
+      - name: name
+        description: Schedule name
+      - name: payload
+        description: Schedule payload
+  - type: coms.interaction.emitted
+    summary: Inter-agent or channel message emitted on coms bus
+    fields:
+      - name: type
+        description: Channel/interaction type (e.g. agent)
+      - name: body
+        description: Message body
+      - name: conversationId
+        description: Conversation thread ID

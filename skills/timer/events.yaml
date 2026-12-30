@@ -1,0 +1,26 @@
+skill: timer
+name: Timer
+emits:
+  - type: timer.fired
+    summary: Custom timer event emitted when a scheduled timer fires
+    fields:
+      - name: timerId
+        description: Timer schedule ID
+      - name: name
+        description: Timer label
+      - name: message
+        description: Timer message
+  - type: timer.follow.requested
+    summary: Built-in follow trigger from timer
+    fields:
+      - name: follow
+        description: Target agent slug
+      - name: context
+        description: Target context name
+      - name: message
+        description: Message text
+  - type: timer.exec.requested
+    summary: Built-in shell command trigger from timer
+    fields:
+      - name: cmd
+        description: Shell command

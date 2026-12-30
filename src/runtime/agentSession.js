@@ -109,6 +109,7 @@ const resolveChildEnv = ({
   maxContextTokens,
   compaction = {},
   contextRoots = [],
+  promptFiles = [],
   instructions = [],
 }) => {
   const activeModel = model || 'qw/qwen4-max'
@@ -174,6 +175,9 @@ const resolveChildEnv = ({
     ...(home ? { PAGE_AGENT_HOME: home } : {}),
     ...(contextRoots.length
       ? { PAGE_CONTEXT_ROOTS: JSON.stringify(contextRoots) }
+      : {}),
+    ...(promptFiles.length
+      ? { PAGE_PROMPT_FILES: JSON.stringify(promptFiles) }
       : {}),
     ...(instructions.length
       ? { PAGE_INSTRUCTIONS: JSON.stringify(instructions) }
@@ -262,6 +266,7 @@ const startAgentSession = async ({
   maxContextTokens,
   compaction = {},
   contextRoots = [],
+  promptFiles = [],
   instructions = [],
   interactive = false,
   sessionTracker,
@@ -290,6 +295,7 @@ const startAgentSession = async ({
     maxContextTokens,
     compaction,
     contextRoots,
+    promptFiles,
     instructions,
   })
 

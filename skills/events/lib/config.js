@@ -174,6 +174,7 @@ const loadEventsConfig = ({
     daemonPidPath: path.join(eventsHome, 'daemon.pid'),
     routerPidPath: path.join(eventsHome, 'router.pid'),
     hooksPath: path.join(eventsHome, 'subscriptions.yaml'),
+    hooksDir: path.join(eventsHome, 'hooks'),
     nodeId:
       fileData.nodeId || path.basename(path.dirname(eventsHome)) || 'default',
   }

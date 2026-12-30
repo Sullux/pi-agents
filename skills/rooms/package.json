@@ -1,0 +1,9 @@
+{
+  "name": "@sullux/page-rooms-skill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Event-sourced multi-agent rooms and coalesced group conversations for Pi agents",
+  "bin": {
+    "rooms": "scripts/rooms.js"
+  }
+}

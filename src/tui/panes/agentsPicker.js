@@ -147,7 +147,7 @@ const renderScopeCard = ({ item, selected, onClick }) => {
               },
               {
                 type: 'text',
-                text: `${indent}  ctx: ${ag.activeContext || '(none)'}${ag.queuedFollowUps ? ` • q:${ag.queuedFollowUps}` : ''}`,
+                text: `${indent}  ${ag.groups?.length ? `groups: ${ag.groups.join(',')}` : `cwd: ${ag.cwd || ag.home || '-'}`}${ag.queuedFollowUps ? ` • q:${ag.queuedFollowUps}` : ''}`,
                 fg: THEME.muted,
               },
             ],

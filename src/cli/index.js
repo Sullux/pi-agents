@@ -13,6 +13,11 @@ const {
   handleTemplateEntity,
 } = require('./templates')
 const {
+  handleResourcesCollection,
+  handleGroupsCollection,
+  handleGroupEntity,
+} = require('./groups')
+const {
   handleAgentsCollection,
   handleAgentEntity,
   handleAgentEnv,
@@ -152,6 +157,40 @@ const Cli = ({
         flags,
         loader,
         homeDir,
+        stdout,
+        stderr,
+      })
+    }
+
+    if (noun.kind === 'groups') {
+      return handleGroupsCollection({
+        verb,
+        args,
+        flags,
+        loader,
+        stdout,
+        stderr,
+      })
+    }
+
+    if (noun.kind === 'group') {
+      return handleGroupEntity({
+        groupRef: noun.group,
+        verb,
+        args,
+        flags,
+        loader,
+        stdout,
+        stderr,
+      })
+    }
+
+    if (noun.kind === 'resources') {
+      return handleResourcesCollection({
+        verb,
+        args,
+        flags,
+        loader,
         stdout,
         stderr,
       })

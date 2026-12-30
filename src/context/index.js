@@ -225,6 +225,44 @@ const ContextManager = ({
     return { ok: true, context: target, active: nextActive }
   }
 
+  const rotateSession = (agent, { cwd } = {}) => {
+    const state = loadNormalized(agent)
+    const active = state.active ? state.contexts[state.active] : null
+    const targetSlug = active?.slug || 'default'
+    const targetTitle = active?.title || active?.name || 'Default'
+    const resolvedCwd = path.resolve(
+      cwd || active?.cwd || path.join(store.getAgentDir(agent), 'workspace'),
+    )
+    const id = uuid()
+    const ts = now()
+    const sessionFile = store.ensureSessionFile({
+      agent,
+      sessionId: id,
+      cwd: resolvedCwd,
+      timestamp: new Date(ts).toISOString(),
+    })
+    const context = {
+      slug: targetSlug,
+      title: targetTitle,
+      name: targetTitle,
+      sessionId: id,
+      sessionFile,
+      cwd: resolvedCwd,
+      createdAt: active?.createdAt || ts,
+      updatedAt: ts,
+    }
+    store.save(agent, {
+      active: targetSlug,
+      contexts: { ...state.contexts, [targetSlug]: context },
+    })
+    return {
+      ok: true,
+      rotated: true,
+      previousSessionFile: active?.sessionFile || null,
+      context,
+    }
+  }
+
   return {
     getSessionsDir: store.getSessionsDir,
     list,
@@ -236,6 +274,7 @@ const ContextManager = ({
     update,
     rename,
     remove,
+    rotateSession,
   }
 }
 

@@ -2,6 +2,7 @@ const defaultFs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { dispatchInboundToAgent } = require('./routing')
+const { RoomTelegramBridge } = require('./roomBridge')
 
 const isPidAlive = (pid) => {
   try {
@@ -65,10 +66,22 @@ const runBridgeForeground = async ({
     return next
   }
 
+  const roomBridge = RoomTelegramBridge({
+    config,
+    eventsClient,
+    stderr,
+  })
+  await roomBridge.hydrate()
+
   const predicate = {
     some: [
       { '.type': 'coms.interaction.emitted' },
       { '.type': 'telegram.callback.received' },
+      { '.type': 'telegram.pairing.requested' },
+      { '.type': 'telegram.managed_bot.updated' },
+      { '.type': 'room.created' },
+      { '.type': 'room.topic.bound' },
+      { '.type': 'room.message.posted' },
     ],
   }
 
@@ -82,6 +95,23 @@ const runBridgeForeground = async ({
       if (seenEventIds.size > 2000) {
         const first = seenEventIds.values().next().value
         seenEventIds.delete(first)
+      }
+      const rbRes = await roomBridge.handleEvent(evt)
+      if (rbRes?.handled) {
+        stdout(`${JSON.stringify(rbRes)}\n`)
+        if (
+          evt.type !== 'coms.interaction.emitted' ||
+          rbRes.forwardedToRoom ||
+          rbRes.duplicate
+        ) {
+          return
+        }
+      }
+      if (
+        evt.type !== 'coms.interaction.emitted' &&
+        evt.type !== 'telegram.callback.received'
+      ) {
+        return
       }
       const convId = evt.payload?.conversationId || 'default'
       enqueueForConversation(convId, async () => {

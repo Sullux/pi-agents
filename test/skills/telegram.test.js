@@ -568,4 +568,205 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('merges defaultAllowedUserIds, pairs via /pair code, and bridges Supergroup room topics two-way', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tg-rooms-'))
+    const eventsDir = path.join(tmp, 'events')
+    const tgDir = path.join(tmp, 'telegram')
+    fs.mkdirSync(eventsDir, { recursive: true })
+    fs.mkdirSync(tgDir, { recursive: true })
+
+    const cfgPath = path.join(tgDir, 'config.yaml')
+    const {
+      saveTelegramConfig,
+      loadTelegramConfig,
+    } = require('../../skills/telegram/lib/config')
+    const {
+      buildNewBotDeepLink,
+      persistPairedUserId,
+      pollForPairingCode,
+    } = require('../../skills/telegram/lib/onboarding')
+    const {
+      RoomTelegramBridge,
+    } = require('../../skills/telegram/lib/roomBridge')
+
+    saveTelegramConfig({
+      configPath: cfgPath,
+      data: {
+        defaultAllowedUserIds: [555],
+        supergroupChatId: -100999888,
+        managerBot: {
+          id: 'manager',
+          token: 'mgr-tok',
+          username: 'charles_mgr_bot',
+        },
+        bots: [{ id: 'aria-bot', agent: 'aria', token: 'aria-tok' }],
+      },
+    })
+
+    const cfg = loadTelegramConfig({ configPath: cfgPath })
+    assert.equal(cfg.supergroupChatId, -100999888)
+    assert.deepEqual(cfg.bots[0].allowedUserIds, [555])
+    assert.equal(cfg.bots[0].ignoreGroupInbound, true)
+    assert.equal(cfg.managerBot.canManageBots, true)
+
+    const link = buildNewBotDeepLink({
+      managerUsername: 'charles_mgr_bot',
+      suggestedUsername: 'coder_charles_bot',
+      suggestedName: 'Coder',
+    })
+    assert.equal(
+      link,
+      'https://t.me/newbot/charles_mgr_bot/coder_charles_bot?name=Coder',
+    )
+
+    // Mock getUpdates pairing check
+    const paired = await pollForPairingCode({
+      token: 'mgr-tok',
+      code: '731920',
+      timeoutMs: 500,
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          result: [
+            {
+              update_id: 10,
+              message: {
+                from: {
+                  id: 777111,
+                  username: 'charles',
+                  first_name: 'Charles',
+                },
+                chat: { id: 777111 },
+                text: '/pair 731920',
+              },
+            },
+          ],
+        }),
+      }),
+    })
+    assert.equal(paired.userId, 777111)
+    persistPairedUserId({ configPath: cfgPath, userId: paired.userId })
+    const reloaded = loadTelegramConfig({ configPath: cfgPath })
+    assert.ok(reloaded.defaultAllowedUserIds.includes(777111))
+
+    // Supergroup RoomTelegramBridge: outbound room message -> createForumTopic + dispatch with agent's own bot,
+    // and inbound Supergroup topic human reply -> room.message.posted
+    const emitted = []
+    const tgCalls = []
+    const bridge = RoomTelegramBridge({
+      config: reloaded,
+      eventsClient: {
+        query: async () => ({ events: [] }),
+        emit: async (evt) => {
+          emitted.push(evt)
+          return { ok: true }
+        },
+      },
+      fetchImpl: async (url, opts) => {
+        const body = JSON.parse(opts.body)
+        tgCalls.push({ url, body })
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            result: { message_thread_id: 42 },
+          }),
+        }
+      },
+    })
+
+    try {
+      await bridge.handleEvent({
+        type: 'room.message.posted',
+        payload: {
+          roomId: 'auth-refactor',
+          title: 'Auth Refactor',
+          from: 'aria',
+          text: 'Should tokens expire in 7d?',
+        },
+      })
+
+      assert.equal(tgCalls.length, 1)
+      assert.ok(tgCalls[0].url.includes('createForumTopic'))
+      assert.equal(tgCalls[0].body.chat_id, -100999888)
+
+      const dispatchEvt = emitted.find(
+        (e) => e.type === 'coms.interaction.dispatch.requested',
+      )
+      assert.ok(dispatchEvt)
+      assert.equal(
+        dispatchEvt.payload.channelId,
+        deriveBotChannelId('aria-bot'),
+      )
+      assert.deepEqual(dispatchEvt.payload.meta.telegram, {
+        chatId: -100999888,
+        messageThreadId: 42,
+      })
+
+      // Inbound human message in that Supergroup topic -> room.message.posted (deduped)
+      const convId = deriveConversationId('manager', -100999888, 42)
+      const inRes = await bridge.handleEvent({
+        type: 'coms.interaction.emitted',
+        payload: {
+          id: 'int-sg-1',
+          conversationId: convId,
+          providerUniqueId: 'tg:manager:-100999888:901',
+          content: [{ type: 'text/markdown', value: 'Use 7d please!' }],
+        },
+      })
+      assert.equal(inRes.forwardedToRoom, true)
+
+      const roomMsg = emitted.find((e) => e.type === 'room.message.posted')
+      assert.ok(roomMsg)
+      assert.equal(roomMsg.payload.roomId, 'auth-refactor')
+      assert.equal(roomMsg.payload.from, 'human')
+      assert.equal(roomMsg.payload.text, 'Use 7d please!')
+
+      // Manager bot must not dispatch DMs to an agent or appear under Configured Agents in TUI
+      const mgrInbound = await dispatchInboundToAgent({
+        event: {
+          type: 'coms.interaction.emitted',
+          payload: {
+            id: 'int-mgr-dm',
+            conversationId: deriveConversationId('manager', 777111, 0),
+            channelId: deriveUserChannelId(777111),
+            recipients: [
+              { channelId: deriveBotChannelId('manager'), role: 'to' },
+            ],
+            providerUniqueId: 'tg:manager:777111:10',
+            content: [{ type: 'text/markdown', value: 'hello manager' }],
+          },
+        },
+        config: reloaded,
+        store: { close: () => {} },
+        eventsClient: { emit: async () => ({}) },
+      })
+      assert.equal(mgrInbound.handled, false)
+      assert.equal(mgrInbound.reason, 'manager-bot-no-agent')
+
+      const tgTuiFactory = require('../../skills/telegram/tui')
+      const tgTui = tgTuiFactory({
+        profileRoot: tmp,
+        getScope: () => ({ level: 'profile', profile: 'test' }),
+        listAgents: () => [{ slug: 'aria' }],
+        redraw: () => {},
+        notify: () => {},
+      })
+      fs.mkdirSync(path.join(tmp, '.page', 'telegram'), { recursive: true })
+      fs.writeFileSync(
+        path.join(tmp, '.page', 'telegram', 'config.yaml'),
+        fs.readFileSync(cfgPath, 'utf8'),
+      )
+      tgTui.onMount()
+      const rendered = JSON.stringify(
+        tgTui.renderMain({ scope: { level: 'profile', profile: 'test' } }),
+      )
+      assert.ok(rendered.includes('@charles_mgr_bot'))
+      assert.ok(!rendered.includes('"manager       "'))
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

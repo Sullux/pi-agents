@@ -13,7 +13,6 @@ const FORM_FIELDS = [
     allowEnv: true,
     placeholder: 'alice@example.com',
   },
-  { key: 'agent', label: 'Agent', kind: 'cycleAgent' },
   { key: 'allowSend', label: 'Allow Send', kind: 'bool' },
   {
     key: 'imapHost',
@@ -73,7 +72,7 @@ const FORM_FIELDS = [
   },
 ]
 
-const createAccountForm = ({ acct = null, rawAcct = null, scope = null }) => {
+const createAccountForm = ({ acct = null, rawAcct = null }) => {
   const src = rawAcct || acct || {}
   return {
     isNew: !acct,
@@ -82,7 +81,6 @@ const createAccountForm = ({ acct = null, rawAcct = null, scope = null }) => {
     fieldIdx: 0,
     id: parseFieldState(src.id),
     emailAddress: parseFieldState(src.emailAddress || src.address),
-    agent: src.agent || scope?.agent?.slug || '(shared)',
     allowSend: Boolean(src.allowSend),
     imapHost: parseFieldState(src.imap?.host),
     imapPort: parseFieldState(src.imap?.port, '993'),
@@ -102,7 +100,8 @@ const buildAccountPayload = (form) => {
   if (!id || !emailAddress) {
     return { error: 'Account ID and Email are required.' }
   }
-  const orig = form.origRaw || {}
+  const orig = { ...(form.origRaw || {}) }
+  delete orig.agent
   const imap = {
     ...(orig.imap || {}),
     host: serializeFieldState(form.imapHost),
@@ -122,7 +121,6 @@ const buildAccountPayload = (form) => {
       ...orig,
       id,
       emailAddress,
-      ...(form.agent && form.agent !== '(shared)' ? { agent: form.agent } : {}),
       allowSend: Boolean(form.allowSend),
       imap,
       smtp,
@@ -188,10 +186,7 @@ const renderAccountForm = ({
                   onSubmit: onSave,
                 })
               }
-              const display =
-                f.kind === 'bool'
-                  ? `< ${form.allowSend ? 'yes' : 'no'} >`
-                  : `< ${form.agent || '(shared)'} >`
+              const display = `< ${form.allowSend ? 'yes' : 'no'} >`
               return {
                 type: 'layout',
                 direction: 'horizontal',

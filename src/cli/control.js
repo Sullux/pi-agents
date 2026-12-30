@@ -22,11 +22,20 @@ const handleControlCommand = async ({
   const slug = toSlug(agentId)
   const message = args.join(' ')
 
-  if (!agentId || (verb !== 'interrupt' && !message.trim())) {
+  const pullCommand =
+    typeof flags['pull-cmd'] === 'string' ? flags['pull-cmd'] : null
+  const coalesceKey = typeof flags.coalesce === 'string' ? flags.coalesce : null
+
+  if (
+    !agentId ||
+    (verb !== 'interrupt' &&
+      !message.trim() &&
+      !(verb === 'follow' && pullCommand))
+  ) {
     const sig =
       verb === 'interrupt'
         ? `page agents.${slug} interrupt ["<message>"] [--cancel|--clear-queue] [--await] [--context <ctx>] [--json]`
-        : `page agents.${slug} ${verb} "<message>" [--await] [--context <ctx>] [--stream-events] [--json]`
+        : `page agents.${slug} ${verb} "<message>" [--await] [--context <ctx>] [--coalesce <key>] [--pull-cmd <cmd>] [--stream-events] [--json]`
     stderr(`Usage: ${sig}`)
     return 1
   }
@@ -63,6 +72,8 @@ const handleControlCommand = async ({
     message,
     await: shouldAwait,
     ...(targetContext ? { targetContext } : {}),
+    ...(verb === 'follow' && coalesceKey ? { coalesceKey } : {}),
+    ...(verb === 'follow' && pullCommand ? { pullCommand } : {}),
     ...(verb === 'interrupt'
       ? { cancel: Boolean(flags.cancel || flags['clear-queue']) }
       : {}),

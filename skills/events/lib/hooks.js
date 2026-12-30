@@ -1,14 +1,16 @@
 const defaultFs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { execFile, spawn } = require('node:child_process')
 const YAML = require('yaml')
 const { EventsClient } = require('./client')
 const { isPidAlive } = require('./daemonManager')
 const { buildEventPredicate } = require('./predicate')
+const { discoverSkillManifests } = require('./manifests')
 
-const defaultExecFile = (bin, args) =>
+const defaultExecFile = (bin, args, opts = {}) =>
   new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       bin,
       args,
       { maxBuffer: 4 * 1024 * 1024 },
@@ -24,13 +26,74 @@ const defaultExecFile = (bin, args) =>
         resolve({ exitCode: 0, stdout: stdout || '', stderr: stderr || '' })
       },
     )
+    if (opts.input && child.stdin) {
+      child.stdin.end(String(opts.input))
+    }
   })
 
-const loadHooks = (hooksPath, fs = defaultFs) => {
+const resolveHooksDir = (hooksPath, hooksDir = null) =>
+  hooksDir || (hooksPath ? path.join(path.dirname(hooksPath), 'hooks') : null)
+
+const resolveEnvValue = (val, env = process.env) => {
+  if (val && typeof val === 'object' && typeof val.env === 'string') {
+    const k = val.env.trim().replace(/^\$/, '')
+    return k ? env[k] || '' : ''
+  }
+  return val === undefined || val === null ? '' : String(val)
+}
+
+const toSlug = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
+const readSubscriptionsYaml = (hooksPath, fs = defaultFs) => {
   if (!hooksPath || !fs.existsSync(hooksPath)) return []
-  const raw = fs.readFileSync(hooksPath, 'utf8')
-  const parsed = YAML.parse(raw)
-  return Array.isArray(parsed?.subscriptions) ? parsed.subscriptions : []
+  try {
+    const raw = fs.readFileSync(hooksPath, 'utf8')
+    const parsed = YAML.parse(raw)
+    return Array.isArray(parsed?.subscriptions) ? parsed.subscriptions : []
+  } catch {
+    return []
+  }
+}
+
+const readHooksDir = (hooksDir, fs = defaultFs) => {
+  if (!hooksDir || !fs.existsSync(hooksDir)) return []
+  try {
+    const files = fs
+      .readdirSync(hooksDir)
+      .filter((f) => /\.ya?ml$/i.test(f))
+      .sort()
+    const rules = []
+    for (const file of files) {
+      try {
+        const parsed = YAML.parse(
+          fs.readFileSync(path.join(hooksDir, file), 'utf8'),
+        )
+        if (parsed && typeof parsed === 'object' && parsed.id) {
+          rules.push(parsed)
+        }
+      } catch {}
+    }
+    return rules
+  } catch {
+    return []
+  }
+}
+
+const loadHooks = (hooksPath, fs = defaultFs, { hooksDir = null } = {}) => {
+  const dir = resolveHooksDir(hooksPath, hooksDir)
+  const map = new Map()
+  for (const h of readSubscriptionsYaml(hooksPath, fs)) {
+    if (h?.id) map.set(h.id, h)
+  }
+  for (const h of readHooksDir(dir, fs)) {
+    if (h?.id) map.set(h.id, h)
+  }
+  return Array.from(map.values())
 }
 
 const saveHooks = (hooksPath, hooks = [], fs = defaultFs) => {
@@ -38,20 +101,86 @@ const saveHooks = (hooksPath, hooks = [], fs = defaultFs) => {
   fs.writeFileSync(hooksPath, YAML.stringify({ subscriptions: hooks }), 'utf8')
 }
 
+const getHookFilePath = ({
+  hooksPath,
+  hooksDir = null,
+  id,
+  fs = defaultFs,
+}) => {
+  const dir = resolveHooksDir(hooksPath, hooksDir)
+  if (!dir) return hooksPath
+  const direct = path.join(dir, `${toSlug(id) || id}.yaml`)
+  if (fs.existsSync(direct)) return direct
+  return fs.existsSync(hooksPath) ? hooksPath : direct
+}
+
+const saveHookRule = ({
+  hooksPath,
+  hooksDir = null,
+  hook,
+  origId = null,
+  fs = defaultFs,
+}) => {
+  if (!hook?.id) throw new Error('Hook requires --id <name>')
+  const dir = resolveHooksDir(hooksPath, hooksDir)
+  fs.mkdirSync(dir, { recursive: true })
+
+  if (origId && origId !== hook.id) {
+    removeHook({ hooksPath, hooksDir: dir, id: origId, fs })
+  }
+  const existingSubs = readSubscriptionsYaml(hooksPath, fs)
+  if (existingSubs.some((h) => h.id === hook.id)) {
+    saveHooks(
+      hooksPath,
+      existingSubs.filter((h) => h.id !== hook.id),
+      fs,
+    )
+  }
+  const filePath = path.join(dir, `${toSlug(hook.id) || hook.id}.yaml`)
+  fs.writeFileSync(filePath, YAML.stringify(hook), 'utf8')
+  return { hook, filePath }
+}
+
 const addHook = ({ hooksPath, hook, fs = defaultFs }) => {
   if (!hook?.id) throw new Error('Hook requires --id <name>')
-  const existing = loadHooks(hooksPath, fs).filter((h) => h.id !== hook.id)
+  const existing = readSubscriptionsYaml(hooksPath, fs).filter(
+    (h) => h.id !== hook.id,
+  )
   const next = [...existing, hook]
   saveHooks(hooksPath, next, fs)
   return hook
 }
 
-const removeHook = ({ hooksPath, id, fs = defaultFs }) => {
-  const existing = loadHooks(hooksPath, fs)
+const removeHook = ({ hooksPath, hooksDir = null, id, fs = defaultFs }) => {
+  let removed = false
+  const existing = readSubscriptionsYaml(hooksPath, fs)
   const next = existing.filter((h) => h.id !== id)
-  if (next.length === existing.length) return false
-  saveHooks(hooksPath, next, fs)
-  return true
+  if (next.length !== existing.length) {
+    saveHooks(hooksPath, next, fs)
+    removed = true
+  }
+  const dir = resolveHooksDir(hooksPath, hooksDir)
+  if (dir && fs.existsSync(dir)) {
+    for (const ext of ['.yaml', '.yml']) {
+      const candidate = path.join(dir, `${toSlug(id) || id}${ext}`)
+      if (fs.existsSync(candidate)) {
+        fs.unlinkSync(candidate)
+        removed = true
+      }
+    }
+    try {
+      for (const file of fs.readdirSync(dir)) {
+        if (!/\.ya?ml$/i.test(file)) continue
+        const full = path.join(dir, file)
+        const parsed = YAML.parse(fs.readFileSync(full, 'utf8'))
+        if (parsed?.id === id) {
+          fs.unlinkSync(full)
+          removed = true
+        }
+      }
+    } catch {}
+  }
+  return removed
 }
 
 const getNestedValue = (obj, dotPath) => {
@@ -107,42 +236,91 @@ const matchesHookFilter = (hook = {}, event = {}) => {
   return true
 }
 
-const toSlug = (value) =>
-  String(value ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+const findManifestHandler = (qualifiedId, manifests = []) => {
+  for (const m of manifests) {
+    for (const h of m.handlers || []) {
+      if (h.qualifiedId === qualifiedId) return h
+    }
+  }
+  return null
+}
 
 const dispatchHookEvent = async ({
   hook,
   event,
+  manifests = null,
   execImpl = defaultExecFile,
   pageBin = 'page',
   clientFactory = EventsClient,
+  env = process.env,
   stdout = () => {},
 } = {}) => {
+  if (hook.enabled === false) {
+    return { action: 'disabled' }
+  }
   if (!matchesHookFilter(hook, event)) {
     return { action: 'skipped' }
   }
-  if (hook.follow) {
-    const args = [`agents.${toSlug(hook.follow) || hook.follow}`, 'follow']
-    if (hook.context) {
-      const ctx = interpolateEventTemplate(hook.context, event)
+
+  const agent = hook.params?.agent || hook.agent || hook.follow
+  if (hook.handler === 'agent' || agent) {
+    const rawMode = String(
+      hook.params?.mode || hook.mode || 'follow',
+    ).toLowerCase()
+    const mode = ['follow', 'steer', 'interrupt'].includes(rawMode)
+      ? rawMode
+      : 'follow'
+    const args = [`agents.${toSlug(agent) || agent}`, mode]
+    const ctxTpl = hook.params?.context ?? hook.context
+    if (ctxTpl) {
+      const ctx = interpolateEventTemplate(ctxTpl, event)
       if (ctx) args.push('--context', ctx)
     }
-    const message = hook.prompt
-      ? interpolateEventTemplate(hook.prompt, event)
+    const promptTpl = hook.params?.prompt ?? hook.prompt
+    const message = promptTpl
+      ? interpolateEventTemplate(promptTpl, event)
       : formatEventEnvelope(event)
     args.push(message)
     const res = await execImpl(pageBin, args)
-    return { action: 'follow', agent: hook.follow, exitCode: res.exitCode }
+    return { action: mode, agent, exitCode: res.exitCode }
   }
 
-  if (hook.forward) {
+  if (hook.handler && String(hook.handler).startsWith('skill:')) {
+    const list = manifests || discoverSkillManifests()
+    const handlerDef = findManifestHandler(hook.handler, list)
+    if (!handlerDef) {
+      throw new Error(`Unknown skill event handler: ${hook.handler}`)
+    }
+    const resolvedParams = {}
+    for (const [k, v] of Object.entries(hook.params || {})) {
+      resolvedParams[k] =
+        typeof v === 'string' ? interpolateEventTemplate(v, event) : v
+    }
+    const eventJson = JSON.stringify(event)
+    const isJs = /\.c?js$/i.test(handlerDef.absScript)
+    const bin = isJs ? process.execPath : handlerDef.absScript
+    const args = [
+      ...(isJs ? [handlerDef.absScript] : []),
+      '--params',
+      JSON.stringify(resolvedParams),
+      '--event',
+      eventJson,
+    ]
+    const res = await execImpl(bin, args, { input: eventJson })
+    return {
+      action: 'skill',
+      handler: hook.handler,
+      exitCode: res.exitCode,
+    }
+  }
+
+  const forward = hook.params?.endpoint || hook.forward
+  if (hook.handler === 'forward' || forward) {
+    const rawToken =
+      hook.params?.token !== undefined ? hook.params.token : hook.forwardToken
     const remote = clientFactory({
-      endpoint: hook.forward,
-      token: hook.forwardToken || '',
+      endpoint: forward,
+      token: resolveEnvValue(rawToken, env),
     })
     const receipt = await remote.emit({
       id: event.id,
@@ -153,12 +331,17 @@ const dispatchHookEvent = async ({
       timestamp: event.timestamp,
       payload: event.payload || {},
     })
-    return { action: 'forward', endpoint: hook.forward, status: receipt.status }
+    return { action: 'forward', endpoint: forward, status: receipt.status }
   }
 
-  if (hook.exec) {
-    const res = await execImpl(hook.exec, [JSON.stringify(event)])
-    return { action: 'exec', command: hook.exec, exitCode: res.exitCode }
+  const execCmd = hook.params?.command || hook.exec
+  if (hook.handler === 'exec' || execCmd) {
+    const eventJson = JSON.stringify(event)
+    const hasShell = /\s|[|&;<>()$`"']/.test(String(execCmd))
+    const res = hasShell
+      ? await execImpl('/bin/sh', ['-c', String(execCmd)], { input: eventJson })
+      : await execImpl(String(execCmd), [eventJson], { input: eventJson })
+    return { action: 'exec', command: execCmd, exitCode: res.exitCode }
   }
 
   stdout(`${JSON.stringify(event)}\n`)
@@ -168,14 +351,18 @@ const dispatchHookEvent = async ({
 const startHookStreams = ({
   hooks = [],
   client,
+  manifests = null,
   execImpl = defaultExecFile,
   pageBin = 'page',
   clientFactory = EventsClient,
   includeBuiltins = true,
+  env = process.env,
   stdout = () => {},
   stderr = () => {},
 } = {}) => {
-  const handles = hooks.map((hook) => {
+  const activeHooks = (hooks || []).filter((h) => h && h.enabled !== false)
+  const resolvedManifests = manifests || discoverSkillManifests()
+  const handles = activeHooks.map((hook) => {
     const predicate = buildEventPredicate({
       type: hook.type || null,
       where: hook.where || [],
@@ -190,9 +377,11 @@ const startHookStreams = ({
           await dispatchHookEvent({
             hook,
             event: evt,
+            manifests: resolvedManifests,
             execImpl,
             pageBin,
             clientFactory,
+            env,
             stdout,
           })
         } catch (err) {
@@ -249,9 +438,12 @@ const startHookStreams = ({
     close: () => {
       for (const h of handles) h.close()
     },
-    count: hooks.length,
+    count: activeHooks.length,
   }
 }
+
+const computeHooksSnapshot = ({ hooksPath, hooksDir, fs = defaultFs }) =>
+  JSON.stringify(loadHooks(hooksPath, fs, { hooksDir }))
 
 const runRouterForeground = ({
   config,
@@ -262,8 +454,8 @@ const runRouterForeground = ({
   stdout = () => {},
   stderr = () => {},
   signal,
+  watchIntervalMs = 1000,
 } = {}) => {
-  const hooks = loadHooks(config.hooksPath, fs)
   fs.mkdirSync(config.eventsHome, { recursive: true })
   fs.writeFileSync(config.routerPidPath, String(process.pid), 'utf8')
 
@@ -271,8 +463,14 @@ const runRouterForeground = ({
     endpoint: config.endpoint,
     token: config.token,
   })
-  const streams = startHookStreams({
-    hooks,
+  const hooksDir = resolveHooksDir(config.hooksPath, config.hooksDir)
+  let snapshot = computeHooksSnapshot({
+    hooksPath: config.hooksPath,
+    hooksDir,
+    fs,
+  })
+  let streams = startHookStreams({
+    hooks: JSON.parse(snapshot),
     client,
     execImpl,
     pageBin,
@@ -281,11 +479,52 @@ const runRouterForeground = ({
     stderr,
   })
 
+  const reloadIfChanged = () => {
+    try {
+      const nextSnapshot = computeHooksSnapshot({
+        hooksPath: config.hooksPath,
+        hooksDir,
+        fs,
+      })
+      if (nextSnapshot === snapshot) return
+      snapshot = nextSnapshot
+      streams.close()
+      streams = startHookStreams({
+        hooks: JSON.parse(snapshot),
+        client,
+        execImpl,
+        pageBin,
+        clientFactory,
+        stdout,
+        stderr,
+      })
+      stdout(`[events router] reloaded ${streams.count} hook(s)\n`)
+    } catch (err) {
+      stderr(`[events router] reload error: ${err.message}\n`)
+    }
+  }
+
+  const watchers = []
+  for (const dir of [config.eventsHome, hooksDir]) {
+    if (!dir || !fs.existsSync(dir)) continue
+    try {
+      watchers.push(fs.watch(dir, () => reloadIfChanged()))
+    } catch {}
+  }
+  const pollTimer = setInterval(reloadIfChanged, watchIntervalMs)
+  pollTimer.unref?.()
+
   return new Promise((resolve) => {
     let done = false
     const stop = () => {
       if (done) return
       done = true
+      clearInterval(pollTimer)
+      for (const w of watchers) {
+        try {
+          w.close()
+        } catch {}
+      }
       streams.close()
       if (fs.existsSync(config.routerPidPath)) {
         try {
@@ -355,18 +594,39 @@ const stopRouter = ({
   return { stopped: true, pid: cur.pid }
 }
 
+const ensureRouterIfHooks = ({
+  config,
+  scriptPath,
+  fs = defaultFs,
+  spawnImpl = spawn,
+} = {}) => {
+  if (!scriptPath || !fs.existsSync(scriptPath)) {
+    return { started: false, reason: 'missing_script' }
+  }
+  const hooks = loadHooks(config.hooksPath, fs, { hooksDir: config.hooksDir })
+  if (!hooks.some((h) => h.enabled !== false)) {
+    return { started: false, reason: 'no_enabled_hooks' }
+  }
+  return startRouterBackground({ config, scriptPath, fs, spawnImpl })
+}
+
 module.exports = {
+  resolveHooksDir,
+  resolveEnvValue,
   loadHooks,
   saveHooks,
+  getHookFilePath,
+  saveHookRule,
   addHook,
   removeHook,
-  matchesHookFilter,
   interpolateEventTemplate,
   formatEventEnvelope,
+  matchesHookFilter,
   dispatchHookEvent,
   startHookStreams,
   runRouterForeground,
   routerStatus,
   startRouterBackground,
   stopRouter,
+  ensureRouterIfHooks,
 }

@@ -413,4 +413,79 @@ describe('BridgeServer + ControlClient over Unix domain socket', () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('coalesces duplicate queued follow placeholders by coalesceKey and auto-requeues pullCommand batches when hasMore=true', async () => {
+    const sent = []
+    let pullIdx = 0
+    const batches = [
+      { message: 'batch-1: msg1, msg2', hasMore: true },
+      { message: 'batch-2: msg3', hasMore: false },
+      { skip: true },
+    ]
+    const core = BridgeCore({
+      sendUserMessage: (msg) => {
+        sent.push(msg)
+        core.onAgentStart()
+      },
+      runPullCommand: async () => batches[pullIdx++] || { skip: true },
+      isIdle: () => true,
+    })
+
+    const responses = []
+    // 1. Busy initial run
+    core.handleRequest({ op: 'follow', message: 'busy-work' }, (r) =>
+      responses.push(r),
+    )
+    assert.deepEqual(sent, ['busy-work'])
+
+    // 2. Enqueue 3 follow requests with the same coalesceKey while busy -> must coalesce into 1 queued item!
+    core.handleRequest(
+      {
+        op: 'follow',
+        coalesceKey: 'room:auth',
+        pullCommand: 'rooms pull auth --agent coder',
+      },
+      (r) => responses.push(r),
+    )
+    core.handleRequest(
+      {
+        op: 'follow',
+        coalesceKey: 'room:auth',
+        pullCommand: 'rooms pull auth --agent coder',
+      },
+      (r) => responses.push(r),
+    )
+    core.handleRequest(
+      {
+        op: 'follow',
+        coalesceKey: 'room:auth',
+        pullCommand: 'rooms pull auth --agent coder',
+      },
+      (r) => responses.push(r),
+    )
+
+    assert.equal(core.handleStatus().queueDepth, 1)
+    assert.equal(responses[2].coalesced, true)
+    assert.equal(responses[3].coalesced, true)
+
+    // 3. Settle initial run -> pullCommand batch 1 runs and automatically re-queues batch 2!
+    core.onTurnEnd({ message: { role: 'assistant', content: [] } })
+    core.onAgentSettled({ aborted: false })
+    await new Promise((r) => setTimeout(r, 20))
+
+    assert.deepEqual(sent, ['busy-work', 'batch-1: msg1, msg2'])
+    assert.equal(core.handleStatus().queueDepth, 1)
+
+    // 4. Settle batch 1 -> pullCommand batch 2 runs (hasMore=false, so queue drains)
+    core.onTurnEnd({ message: { role: 'assistant', content: [] } })
+    core.onAgentSettled({ aborted: false })
+    await new Promise((r) => setTimeout(r, 20))
+
+    assert.deepEqual(sent, [
+      'busy-work',
+      'batch-1: msg1, msg2',
+      'batch-2: msg3',
+    ])
+    assert.equal(core.handleStatus().queueDepth, 0)
+  })
 })

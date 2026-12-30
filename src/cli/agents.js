@@ -289,6 +289,10 @@ const handleAgentEntity = async ({
       `Template: ${formatValue(resolved.template)}`,
       `Model: ${formatValue(resolved.model)} | Thinking: ${formatValue(resolved.thinking)}`,
       `Home: ${formatValue(resolved.home)}`,
+      `CWD: ${formatValue(resolved.cwd || resolved.home)}`,
+      `Groups: ${formatValue(resolved.groups)}`,
+      `Resources: ${formatValue(resolved.resources)}`,
+      `Prompts: ${formatValue(resolved.promptFiles)}`,
       `Active Context: ${formatValue(ctxState.active || resolved.context)}`,
       `Skills (config): ${formatValue(resolved.skills)}`,
       `Skills (symlinks): ${formatValue(symlinkSkills.map((s) => s.name))}`,
@@ -312,8 +316,13 @@ const handleAgentEntity = async ({
     }
     try {
       const res = loader.mergeAgentSettings(agentId, args)
+      const synced = loader.syncAgentLinks
+        ? loader.syncAgentLinks(agentId, flags)
+        : null
       if (flags.json) {
-        stdout(JSON.stringify(res, null, 2))
+        stdout(
+          JSON.stringify({ ...res, ...(synced ? { synced } : {}) }, null, 2),
+        )
         return 0
       }
       stdout(`Updated agent '${slug}' (${res.filePath})`)
@@ -322,6 +331,67 @@ const handleAgentEntity = async ({
       stderr(`Error: ${err.message}`)
       return 1
     }
+  }
+
+  if (verb === 'sync') {
+    try {
+      const synced = loader.syncAgentLinks
+        ? loader.syncAgentLinks(agentId, flags)
+        : { resources: [], skills: [] }
+      if (flags.json) {
+        stdout(JSON.stringify({ ok: true, agent: slug, ...synced }, null, 2))
+        return 0
+      }
+      stdout(
+        `Synced '${slug}': resources=[${synced.resources.join(', ')}] skills=[${synced.skills.join(', ')}]`,
+      )
+      return 0
+    } catch (err) {
+      stderr(`Error: ${err.message}`)
+      return 1
+    }
+  }
+
+  if (verb === 'reset' || verb === 'new-session') {
+    const resolved = loader.resolveAgentSettings
+      ? loader.resolveAgentSettings(agentId, flags).resolved
+      : {}
+    const cwd = flags.cwd || resolved.cwd || resolved.home || null
+    const rotated = contextManager?.rotateSession
+      ? contextManager.rotateSession(agentId, { cwd })
+      : null
+    if (!rotated?.ok) {
+      stderr(`Error: ${rotated?.error || 'Failed to rotate session.'}`)
+      return 1
+    }
+    const sessions = tracker ? tracker.listSessions() : []
+    const running = sessions.find((s) => toSlug(s.agent) === slug)
+    let switchedLive = false
+    if (running) {
+      try {
+        const client = clientFactory({
+          socketPath: resolveControlSocketPath({
+            agentsRoot: loader.agentsRoot,
+            agent: agentId,
+          }),
+        })
+        const sw = await client.request({
+          op: 'switch_context',
+          sessionFile: rotated.context.sessionFile,
+          sessionName: rotated.context.name,
+          cwd: rotated.context.cwd,
+        })
+        switchedLive = Boolean(sw?.ok)
+      } catch {}
+    }
+    if (flags.json) {
+      stdout(JSON.stringify({ ...rotated, switchedLive }, null, 2))
+      return 0
+    }
+    stdout(
+      `Rotated session for '${slug}' -> ${rotated.context.sessionFile}${switchedLive ? ' (live switched)' : ''}`,
+    )
+    return 0
   }
 
   if (verb === 'unset') {

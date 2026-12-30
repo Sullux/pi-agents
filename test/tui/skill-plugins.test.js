@@ -39,6 +39,7 @@ describe('skill TUI plugins (events, coordinate, email, telegram, timer)', () =>
         'coordinate',
         'email',
         'events',
+        'rooms',
         'telegram',
         'timer',
       ])

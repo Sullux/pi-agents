@@ -24,6 +24,15 @@ const parseNounPath = (rawToken = '') => {
     if (parts.length === 2) return { kind: 'template', template: slug, parts }
   }
 
+  if (root === 'groups') {
+    if (parts.length === 1) return { kind: 'groups', parts }
+    if (parts.length === 2) return { kind: 'group', group: slug, parts }
+  }
+
+  if (root === 'resources') {
+    if (parts.length === 1) return { kind: 'resources', parts }
+  }
+
   if (root === 'skills') {
     if (parts.length === 1) return { kind: 'skills', parts }
     if (parts.length === 2) return { kind: 'skill', skill: slug, parts }

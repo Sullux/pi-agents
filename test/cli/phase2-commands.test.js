@@ -106,7 +106,14 @@ describe('Phase 2 CLI commands (agents.<slug> set/get/unset, start, status, last
     assert.equal(captured.home, path.join(loader.agentsRoot, 'alpha'))
     assert.equal(captured.context.cwd, captured.home)
     assert.equal(captured.compactTokens, '190000')
-    assert.ok(captured.skills.some((s) => s.endsWith('coordinate')))
+    const linkedSkill = path.join(
+      captured.home,
+      '.agents',
+      'skills',
+      'coordinate',
+    )
+    assert.equal(fs.lstatSync(linkedSkill).isSymbolicLink(), true)
+    assert.ok(fs.existsSync(path.join(linkedSkill, 'SKILL.md')))
     assert.ok(captured.contextRoots.includes(captured.home))
     assert.ok(captured.instructions.length > 0)
     assert.ok(captured.compaction.preserve.length > 0)

@@ -5,26 +5,116 @@ const {
   renderEnvInputRow,
 } = require('./envField')
 
-const TOPIC_MODES = ['lazy', 'always', 'off']
+const TOPIC_MODES = ['off', 'lazy', 'always']
 
 const FORM_FIELDS = [
-  { key: 'id', label: 'Bot ID', kind: 'text', placeholder: 'e.g. alpha-bot' },
+  {
+    key: 'id',
+    label: 'Bot ID',
+    kind: 'text',
+    placeholder: 'slug e.g. aria (or blank to use agent)',
+  },
   { key: 'agent', label: 'Agent', kind: 'cycleAgent' },
   {
     key: 'token',
     label: 'Bot Token',
     kind: 'password',
     allowEnv: true,
-    placeholder: '123456:ABC... (Ctrl+E for env)',
+    placeholder: 'from @BotFather (Ctrl+E for env)',
   },
   {
     key: 'allowedUserIds',
     label: 'Allowed IDs',
     kind: 'text',
-    placeholder: 'comma-separated Telegram user IDs',
+    placeholder: 'blank = inherit paired user(s)',
   },
   { key: 'topicMode', label: 'Topic Mode', kind: 'cycleTopic' },
 ]
+
+const SETUP_FIELDS = [
+  {
+    key: 'managerToken',
+    label: 'Manager Token',
+    kind: 'password',
+    allowEnv: true,
+    placeholder: 'from @BotFather (Ctrl+E for env)',
+  },
+  {
+    key: 'managerUsername',
+    label: 'Manager @user',
+    kind: 'text',
+    placeholder: 'blank = auto-detect via getMe',
+  },
+  {
+    key: 'supergroupChatId',
+    label: 'Supergroup ID',
+    kind: 'text',
+    placeholder: 'negative ID e.g. -1001234567890 (for Rooms)',
+  },
+  {
+    key: 'defaultAllowedUserIds',
+    label: 'Paired Users',
+    kind: 'text',
+    placeholder: 'numeric Telegram ID(s) or use [p] Pair',
+  },
+]
+
+const createSetupForm = ({ raw = {}, fieldIdx = 0 } = {}) => ({
+  kind: 'setup',
+  fieldIdx: Math.max(0, Math.min(SETUP_FIELDS.length - 1, fieldIdx)),
+  managerToken: parseFieldState(raw.managerBot?.token ?? ''),
+  managerUsername: parseFieldState(raw.managerBot?.username ?? ''),
+  supergroupChatId: parseFieldState(
+    raw.supergroupChatId !== undefined && raw.supergroupChatId !== null
+      ? String(raw.supergroupChatId)
+      : '',
+  ),
+  defaultAllowedUserIds: parseFieldState(
+    Array.isArray(raw.defaultAllowedUserIds)
+      ? raw.defaultAllowedUserIds.join(', ')
+      : '',
+  ),
+  error: null,
+})
+
+const buildSetupPayload = (form, existingRaw = {}) => {
+  const next = { ...(existingRaw || {}) }
+  const mgrTok = serializeFieldState(form.managerToken, { fallback: null })
+  const mgrUser = String(form.managerUsername?.value || '')
+    .trim()
+    .replace(/^@/, '')
+  if (mgrTok || mgrUser) {
+    next.managerBot = {
+      ...(next.managerBot || {}),
+      id: next.managerBot?.id || 'manager',
+      ...(mgrTok ? { token: mgrTok } : {}),
+      ...(mgrUser ? { username: mgrUser } : {}),
+    }
+  } else {
+    delete next.managerBot
+  }
+
+  const sgRaw = String(form.supergroupChatId?.value || '').trim()
+  if (sgRaw) {
+    const sg = Number(sgRaw)
+    if (!Number.isFinite(sg) || sg >= 0) {
+      return {
+        error: 'Supergroup ID must be a negative number (e.g. -100...).',
+      }
+    }
+    next.supergroupChatId = sg
+  } else {
+    delete next.supergroupChatId
+  }
+
+  const ids = String(form.defaultAllowedUserIds?.value || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0)
+  next.defaultAllowedUserIds = ids
+
+  return { raw: next }
+}
 
 const createBotForm = ({
   bot = null,
@@ -44,21 +134,20 @@ const createBotForm = ({
     origId: bot?.id || null,
     origRaw: rawBot ? { ...rawBot } : null,
     fieldIdx: 0,
-    id: parseFieldState(
-      src.id || (scope?.agent?.slug ? `${scope.agent.slug}-bot` : ''),
-    ),
+    id: parseFieldState(src.id || (scope?.agent?.slug ? scope.agent.slug : '')),
     agent: src.agent || scope?.agent?.slug || agentChoices[0] || 'default',
     token: parseFieldState(initialToken),
     allowedUserIds: parseFieldState(
       Array.isArray(src.allowedUserIds) ? src.allowedUserIds.join(', ') : '',
     ),
-    topicMode: src.topicMode || 'lazy',
+    topicMode: src.topicMode || 'off',
     error: null,
   }
 }
 
 const buildBotPayload = (form) => {
-  const rawId = String(form.id?.value || '').trim()
+  const agent = form.agent || 'default'
+  const rawId = String(form.id?.value || '').trim() || agent
   const id = toSlug(rawId) || rawId
   if (!id) return { error: 'Bot ID is required.' }
 
@@ -76,10 +165,10 @@ const buildBotPayload = (form) => {
     bot: {
       ...orig,
       id,
-      agent: form.agent || id,
+      agent,
       ...(tokenVal ? { token: tokenVal } : {}),
       allowedUserIds,
-      topicMode: form.topicMode || 'lazy',
+      topicMode: form.topicMode || 'off',
     },
   }
 }
@@ -103,7 +192,7 @@ const renderBotForm = ({
       inner: [
         {
           type: 'text',
-          text: ` ${form.isNew ? 'Add Telegram Bot' : `Edit Bot: ${form.origId}`}`,
+          text: ` ${form.isNew ? 'Add Telegram Agent' : `Edit Agent: ${form.origId}`}`,
           fg: '#7aa2f7',
           bold: true,
           width: 'fill',
@@ -175,7 +264,107 @@ const renderBotForm = ({
               inner: [
                 {
                   type: 'text',
-                  text: '  [Enter: Save Bot] ',
+                  text: '  [Enter: Save Agent] ',
+                  fg: '#9ece6a',
+                  bold: true,
+                  onClick: (_ctx, ev) => {
+                    ev?.stopPropagation?.()
+                    onSave()
+                  },
+                },
+                {
+                  type: 'text',
+                  text: '  [Esc: Cancel]',
+                  fg: '#565f89',
+                  onClick: (_ctx, ev) => {
+                    ev?.stopPropagation?.()
+                    onCancel()
+                  },
+                },
+                ...(form.error
+                  ? [{ type: 'text', text: `   ${form.error}`, fg: '#f7768e' }]
+                  : []),
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+})
+
+const renderSetupForm = ({
+  form,
+  onSelectField,
+  onToggleMode,
+  onSave,
+  onCancel,
+}) => ({
+  type: 'layout',
+  direction: 'vertical',
+  height: 'fill',
+  inner: [
+    {
+      type: 'layout',
+      direction: 'horizontal',
+      height: 1,
+      bg: '#1f2335',
+      inner: [
+        {
+          type: 'text',
+          text: ' Telegram Setup (Manager Bot & Rooms Supergroup)',
+          fg: '#bb9af7',
+          bold: true,
+          width: 'fill',
+        },
+        {
+          type: 'text',
+          text: '[Tab/↑/↓:field] [Ctrl+E:env] [Enter:save] [Esc:cancel] ',
+          fg: '#565f89',
+        },
+      ],
+    },
+    {
+      type: 'scroll',
+      id: 'tgSetupScroll',
+      height: 'fill',
+      inner: [
+        {
+          type: 'layout',
+          direction: 'vertical',
+          padding: [1, 1, 1, 1],
+          inner: [
+            ...SETUP_FIELDS.map((f, idx) =>
+              renderEnvInputRow({
+                field: f,
+                fieldState: form[f.key],
+                inputId: `tgSetup_${f.key}`,
+                active: idx === form.fieldIdx,
+                onSelect: () => onSelectField(idx),
+                onChange: (value) => {
+                  form[f.key].value = value
+                  form.error = null
+                },
+                onToggleMode: () => onToggleMode(f),
+                onSubmit: onSave,
+              }),
+            ),
+            { type: 'text', text: '', height: 1 },
+            {
+              type: 'text',
+              text: '  Tip: Create 1 Manager Bot in @BotFather, paste its token above, then use [p] Pair and [w] Mint.',
+              fg: '#565f89',
+              wrap: true,
+            },
+            { type: 'text', text: '', height: 1 },
+            {
+              type: 'layout',
+              direction: 'horizontal',
+              height: 1,
+              inner: [
+                {
+                  type: 'text',
+                  text: '  [Enter: Save Settings] ',
                   fg: '#9ece6a',
                   bold: true,
                   onClick: (_ctx, ev) => {
@@ -207,7 +396,11 @@ const renderBotForm = ({
 module.exports = {
   TOPIC_MODES,
   FORM_FIELDS,
+  SETUP_FIELDS,
   createBotForm,
   buildBotPayload,
   renderBotForm,
+  createSetupForm,
+  buildSetupPayload,
+  renderSetupForm,
 }

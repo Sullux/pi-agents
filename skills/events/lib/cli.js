@@ -19,7 +19,9 @@ const {
   runRouterForeground,
   startRouterBackground,
   stopRouter,
+  ensureRouterIfHooks,
 } = require('./hooks')
+const { describeHookTarget } = require('./manifests')
 const {
   buildEventPredicate,
   parseScalar,
@@ -197,6 +199,7 @@ const EventsCli = ({
         return res.running ? 0 : 1
       }
       if (sub === 'stop') {
+        stopRouter({ config })
         const res = await stopDaemon({ config, clientFactory })
         stdout(
           flags.json
@@ -231,6 +234,7 @@ const EventsCli = ({
           token: flags.token || null,
           clientFactory,
         })
+        ensureRouterIfHooks({ config, scriptPath })
         stdout(
           flags.json
             ? `${JSON.stringify(res)}\n`
@@ -394,14 +398,16 @@ const EventsCli = ({
     if (cmd === 'hooks') {
       const sub = positionals[1] || 'list'
       if (sub === 'list') {
-        const list = loadHooks(config.hooksPath)
+        const list = loadHooks(config.hooksPath, undefined, {
+          hooksDir: config.hooksDir,
+        })
         stdout(
           flags.json
             ? `${JSON.stringify(list, null, 2)}\n`
             : list
                 .map(
                   (h) =>
-                    `${h.id} | type=${h.type || '*'} | target=${h.follow ? `follow:${h.follow}` : h.forward ? `forward:${h.forward}` : h.exec || 'jsonl'}\n`,
+                    `${h.id}${h.enabled === false ? ' [off]' : ''} | type=${h.type || '*'} | target=${describeHookTarget(h)}\n`,
                 )
                 .join('') || 'No hooks configured.\n',
         )
@@ -429,6 +435,7 @@ const EventsCli = ({
                   ? { predicate: JSON.parse(String(flags.predicate)) }
                   : {}),
                 from: flags.from || 'now',
+                ...(flags.mode ? { mode: String(flags.mode) } : {}),
                 ...(flags.follow ? { follow: String(flags.follow) } : {}),
                 ...(flags.context ? { context: String(flags.context) } : {}),
                 ...(flags.prompt ? { prompt: String(flags.prompt) } : {}),

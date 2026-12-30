@@ -262,6 +262,8 @@ const TuiRuntime = ({
         model: status?.model || resolved.model || null,
         thinking: resolved.thinking || null,
         activeContext: activeCtxObj?.title || activeCtxObj?.slug || null,
+        groups: resolved.groups || [],
+        cwd: resolved.cwd || resolved.home || null,
         contextTokens: usage.tokens,
         contextPct: usage.pct,
         previewLines,
@@ -358,6 +360,15 @@ const TuiRuntime = ({
           layer: 'tui',
           group: 'inherited',
           path: path.join(profileRoot, '.page', 'tui', 'config.yaml'),
+        })
+      }
+
+      for (const pf of resolvedWrap?.resolved?.promptFiles || []) {
+        pushFile(inheritedFiles, {
+          label: path.basename(pf),
+          layer: 'group:prompt',
+          group: 'inherited',
+          path: pf,
         })
       }
 
@@ -753,12 +764,52 @@ const TuiRuntime = ({
     }
     try {
       const resolved = loader.resolveAgentSettings(ag.slug, {}).resolved
+      if (resolved.home && !fs.existsSync?.(resolved.home) && fs.mkdirSync) {
+        fs.mkdirSync(resolved.home, { recursive: true })
+      }
+      const synced = loader.syncAgentLinks?.(ag.slug, {}) || null
+      const { resolveAgentContext } = require('../runtime/agentSession')
+      const ctxRes = resolveAgentContext({
+        contextManager,
+        agent: ag.slug,
+        cwd: resolved.cwd,
+        home: resolved.home,
+        fs,
+      })
+      if (!ctxRes.ok) {
+        throw new Error(ctxRes.error || 'Failed to resolve agent session.')
+      }
+      const cwdMatchesHome =
+        resolved.home &&
+        path.resolve(ctxRes.context.cwd) === path.resolve(resolved.home)
+      const skills =
+        synced && resolved.home && !cwdMatchesHome
+          ? (synced.skills || []).map((name) =>
+              path.join(resolved.home, '.agents', 'skills', name),
+            )
+          : []
+      const extensions = loader.resolveExtensionPath
+        ? (resolved.extensions || [])
+            .map((e) => loader.resolveExtensionPath(e, resolved.home))
+            .filter(Boolean)
+        : []
       const started = await startImpl({
         agent: ag.slug,
-        resolved,
-        contextManager,
-        tracker,
+        home: resolved.home,
+        context: ctxRes.context,
+        sessionsDir: contextManager.getSessionsDir(ag.slug),
+        agentsRoot: loader.agentsRoot,
+        model: resolved.model,
+        thinking: resolved.thinking,
+        skills,
+        extensions,
+        env: resolved.env || {},
+        compaction: resolved.compaction,
+        contextRoots: resolved.contextRoots,
+        promptFiles: resolved.promptFiles || [],
+        instructions: resolved.instructions,
         interactive: false,
+        sessionTracker: tracker,
       })
       state.toast = {
         text: `Started ${ag.slug} (pid=${started?.pid || '?'})`,
@@ -769,6 +820,44 @@ const TuiRuntime = ({
     }
     await refreshWorkspace()
     redraw?.()
+  }
+
+  const rotateSession = async (slugRef = state.selectedAgentSlug) => {
+    const slug = toSlug(slugRef || '')
+    if (!slug || !contextManager?.rotateSession) return { ok: false }
+    const resolved = resolveAgentSettingsSafe(slug)?.resolved || {}
+    const cwd = resolved.cwd || resolved.home || null
+    const rotated = contextManager.rotateSession(slug, { cwd })
+    if (!rotated?.ok) {
+      state.toast = { text: rotated?.error || 'Reset failed', level: 'error' }
+      redraw?.()
+      return rotated
+    }
+    const ag = state.agents.find((a) => a.slug === slug)
+    if (ag?.running) {
+      try {
+        const client = clientFactory({
+          socketPath: resolveControlSocketPath({
+            agentsRoot: loader.agentsRoot,
+            agent: slug,
+          }),
+        })
+        await client.request({
+          op: 'switch_context',
+          sessionFile: rotated.context.sessionFile,
+          sessionName: rotated.context.name,
+          cwd: rotated.context.cwd,
+        })
+      } catch {}
+    }
+    state.selectedContextSlug = rotated.context.slug
+    await onScopeUpdated()
+    state.toast = {
+      text: `Started fresh session for ${slug}`,
+      level: 'ok',
+    }
+    redraw?.()
+    return rotated
   }
 
   const startPolling = (intervalMs = 2000) => {
@@ -803,6 +892,7 @@ const TuiRuntime = ({
     dispatchAgent,
     interruptAgent,
     toggleAgentRun,
+    rotateSession,
     listAvailableTemplates,
     getModelCatalogState: () => modelCatalog.getState(),
     loadModels: (opts) => modelCatalog.loadModels(opts),

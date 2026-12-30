@@ -1,0 +1,70 @@
+version: 1
+skill: rooms
+description: Transport-agnostic multi-agent rooms and coalesced group conversations
+
+emits:
+  - type: room.created
+    description: A multi-agent room was created
+    fields:
+      - name: roomId
+        type: string
+      - name: title
+        type: string
+      - name: members
+        type: array
+      - name: createdBy
+        type: string
+
+  - type: room.message.posted
+    description: A message was posted to a room by an agent or human
+    fields:
+      - name: roomId
+        type: string
+      - name: title
+        type: string
+      - name: from
+        type: string
+      - name: to
+        type: array
+      - name: text
+        type: string
+      - name: askHuman
+        type: boolean
+      - name: messageId
+        type: string
+
+  - type: room.member.added
+    description: One or more agents joined a room
+    fields:
+      - name: roomId
+        type: string
+      - name: members
+        type: array
+
+  - type: room.paused
+    description: Agent auto-delivery for a room was paused
+    fields:
+      - name: roomId
+        type: string
+      - name: by
+        type: string
+
+  - type: room.resumed
+    description: Agent auto-delivery for a room was resumed
+    fields:
+      - name: roomId
+        type: string
+      - name: by
+        type: string
+
+  - type: room.topic.bound
+    description: Room bound to an external transport topic (e.g. Telegram Supergroup thread)
+    fields:
+      - name: roomId
+        type: string
+      - name: transport
+        type: string
+      - name: chatId
+        type: string
+      - name: messageThreadId
+        type: number

@@ -1,0 +1,38 @@
+skill: memory
+name: Memory
+emits:
+  - type: memory.recorded
+    summary: Memory entry persisted to agent/profile memory store
+    fields:
+      - name: id
+        description: Memory entry ID
+      - name: topic
+        description: Memory topic
+      - name: summary
+        description: Recorded summary
+handlers:
+  - id: record
+    name: "Memory: Record Event Summary"
+    description: Persist a structured memory entry when this event arrives.
+    script: eventHandlers/record.js
+    params:
+      - key: topic
+        label: Topic
+        type: string
+        default: events
+        placeholder: "e.g. email, incidents"
+      - key: summary
+        label: Summary
+        type: string
+        default: "{{type}}: {{subject}}"
+        placeholder: "Template using {{field}}"
+      - key: importance
+        label: Importance
+        type: string
+        default: "0.6"
+        placeholder: "0.1 .. 1.0"
+      - key: agent
+        label: Agent Scope
+        type: agent
+        default: ""
+        placeholder: "(optional agent slug)"
