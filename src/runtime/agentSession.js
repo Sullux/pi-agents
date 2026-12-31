@@ -155,6 +155,8 @@ const resolveSkillBinDirs = ({
 
 const resolveChildEnv = ({
   agent,
+  name,
+  description,
   home,
   cwd,
   socketPath,
@@ -259,6 +261,8 @@ const resolveChildEnv = ({
     ...(instructions.length
       ? { PAGE_INSTRUCTIONS: JSON.stringify(instructions) }
       : {}),
+    ...(name ? { PAGE_AGENT_DISPLAY_NAME: String(name) } : {}),
+    ...(description ? { PAGE_AGENT_DESCRIPTION: String(description) } : {}),
     COORD_AGENT: env.COORD_AGENT || `agent-${agent}`,
     PAGE_AGENT: agent,
     PAGE_CONTROL_SOCKET: socketPath,
@@ -329,6 +333,8 @@ const spawnDetachedSupervisor = ({
 
 const startAgentSession = async ({
   agent,
+  name,
+  description,
   home,
   context,
   sessionsDir,
@@ -363,6 +369,8 @@ const startAgentSession = async ({
   })
   const childEnv = resolveChildEnv({
     agent,
+    name,
+    description,
     home,
     cwd: context?.cwd,
     socketPath,

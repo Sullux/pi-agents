@@ -112,7 +112,7 @@ describe('Phase 2 YAML template cascade, inheritance, symlinks, and mutation', (
     assert.equal(resolved.model, 'anthropic/claude-opus-4')
     assert.equal(resolved.thinking, 'high')
     assert.equal(resolved.home, path.join(profileDir, 'Alpha'))
-    assert.deepEqual(resolved.skills, ['custom-skill'])
+    assert.deepEqual(resolved.skills, ['page', 'custom-skill'])
     assert.equal(resolved.compaction.maxContextTokens, 512000)
     assert.equal(resolved.compaction.thresholdPercent, 50)
     assert.equal(resolved.compaction.explicitMode, 'percent')
@@ -143,7 +143,7 @@ describe('Phase 2 YAML template cascade, inheritance, symlinks, and mutation', (
     assert.equal(resolved.thinking, 'medium')
     assert.equal(resolved.compaction.thresholdTokens, 180000)
     assert.equal(resolved.compaction.explicitMode, 'tokens')
-    assert.deepEqual(resolved.skills, ['extra'])
+    assert.deepEqual(resolved.skills, ['page', 'extra'])
     assert.equal(resolved.env.API_MODE, 'strict')
   })
 

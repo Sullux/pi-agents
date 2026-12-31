@@ -52,6 +52,7 @@ const AgentConfig = ({ fs = defaultFs, agentsRoot, agentsConfigDir } = {}) => {
           id,
           slug,
           name: loaded?.data?.name || id,
+          description: loaded?.data?.description || null,
           filePath: path.join(yamlDir, fname),
         })
       }
@@ -71,6 +72,7 @@ const AgentConfig = ({ fs = defaultFs, agentsRoot, agentsConfigDir } = {}) => {
             id,
             slug,
             name: loaded?.data?.name || id,
+            description: loaded?.data?.description || null,
             filePath: loaded?.filePath || null,
           })
         }
@@ -146,10 +148,14 @@ const AgentConfig = ({ fs = defaultFs, agentsRoot, agentsConfigDir } = {}) => {
 
   const create = (name, agentData = {}) => {
     const slug = assertNoSlugConflict(listEntries(), name, { kind: 'agent' })
-    const displayName = String(name).trim()
+    const displayName =
+      agentData.name !== undefined && String(agentData.name).trim()
+        ? String(agentData.name).trim()
+        : String(name).trim()
     const payload = {
       name: displayName,
       ...agentData,
+      name: displayName,
     }
     const filePath = saveYaml(slug, payload, getYamlConfigPath(slug))
     return { slug, name: displayName, filePath, data: payload }

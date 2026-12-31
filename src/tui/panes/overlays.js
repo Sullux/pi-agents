@@ -200,7 +200,7 @@ const renderCreateAgentOverlay = ({
     ...paneBorderStyle(true, true),
     bg: THEME.cardBg,
     width: '72%',
-    height: 15,
+    height: 17,
     padding: [1, 1, 1, 1],
     inner: [
       {
@@ -336,6 +336,38 @@ const renderCreateAgentOverlay = ({
                 fg: THEME.cyan,
                 bold: true,
                 width: 'fill',
+              },
+            ],
+          },
+          { type: 'text', text: '', height: 1, bg: THEME.cardBg },
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            bg: ov.field === 'description' ? THEME.panelBg : THEME.cardBg,
+            onClick: () => pickField('description', 'createAgentDescInput'),
+            inner: [
+              {
+                type: 'text',
+                text: `${ov.field === 'description' ? '▸ ' : '  '}Role/Desc:`,
+                fg: ov.field === 'description' ? THEME.green : THEME.fg,
+                bold: ov.field === 'description',
+              },
+              {
+                type: 'input',
+                id: 'createAgentDescInput',
+                width: 'fill',
+                caret: INPUT_CARET,
+                value: ov.description || '',
+                placeholder: 'optional short description of this agent',
+                placeholderStyle: { fg: THEME.muted, italic: true },
+                fg: THEME.fg,
+                bg: THEME.panelBg,
+                onChange: (_ctx, { value }) => {
+                  ov.description = value
+                  ov.error = null
+                  redraw?.()
+                },
               },
             ],
           },

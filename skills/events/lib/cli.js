@@ -292,7 +292,7 @@ const EventsCli = ({
       const body = flags.body ? String(flags.body) : bodyParts.join(' ')
       const res = await sendAgentMessage({
         client,
-        from: flags.from || env.PAGE_AGENT_NAME || 'agent',
+        from: flags.from || env.PAGE_AGENT || env.PAGE_AGENT_NAME || 'agent',
         to,
         body,
         conversationId: flags.thread || '',

@@ -30,9 +30,11 @@ Groups & Shared Resources:
   resources remove <name>            Unregister a logical resource
 
 Agents:
-  agents list [--running]            List registered agents with live runtime state
-  agents add <name> [yaml]           Register an agent (--template, --model, --thinking, --home)
-  agents.<slug> get [--lineage|-a]   Show agent config, contexts, skills, and live status
+  agents list [--running] [--for <agent>|--all]
+                                     List registered agents with identity & live runtime state
+  agents add <id-or-name> [yaml]     Register an agent (--name, --description, --discoverable, --peers, --template, --model, --thinking, --home)
+  agents.<slug> get [--lineage|-a]   Show agent config, identity, contexts, skills, and live status
+  agents.<slug> peers                List peer agents <slug> is authorized to discover & contact
   agents.<slug> set <yaml>           Merge YAML overrides into agent config
   agents.<slug> unset <key...>       Remove agent config overrides
   agents.<slug> remove [--purge]     Unregister agent (--purge removes agent home)

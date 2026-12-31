@@ -171,10 +171,17 @@ const handleStartCommand = async ({
     stdout(`[page] Working directory: ${context.cwd}`)
   }
 
+  const slug = toSlug(agentId)
+  const displayName = resolved.name || slug
+  const identityLine = `Your agent ID/slug is '${slug}' and your given name is '${displayName}'${resolved.description ? ` (${resolved.description})` : ''}. Use '${slug}' in CLI/control calls and '${displayName}' when addressed by name.`
+  const mergedInstructions = [identityLine, ...(resolved.instructions || [])]
+
   let res
   try {
     res = await startImpl({
       agent: agentId,
+      name: displayName,
+      description: resolved.description || null,
       home: resolved.home,
       context,
       sessionsDir: contextManager.getSessionsDir(agentId),
@@ -190,7 +197,7 @@ const handleStartCommand = async ({
       compaction: resolved.compaction,
       contextRoots: resolved.contextRoots,
       promptFiles: resolved.promptFiles || [],
-      instructions: resolved.instructions,
+      instructions: mergedInstructions,
       interactive,
       sessionTracker: tracker,
     })

@@ -102,6 +102,7 @@ const createPageTui = ({
       returnRing: state.focusRing,
       field: 'name',
       name: '',
+      description: '',
       templates,
       templateIdx: defaultIdx,
       model: '',

@@ -50,6 +50,7 @@ const Cli = ({
   startImpl,
   homeDir = os.homedir(),
   repoRoot,
+  env = process.env,
   stdin = process.stdin,
   tailSignal,
   stdout = console.log,
@@ -231,6 +232,7 @@ const Cli = ({
         tracker,
         contextManager,
         clientFactory: controlClientFactory,
+        env,
         stdout,
         stderr,
       })
@@ -280,6 +282,7 @@ const Cli = ({
           contextManager,
           agentsRoot: loader.agentsRoot,
           clientFactory: controlClientFactory,
+          env,
           stdout,
           stderr,
         })

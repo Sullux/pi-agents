@@ -64,7 +64,10 @@ const parseFieldInput = (field, rawText) => {
 const buildFieldRows = ({ file, localData, effective, templates = [] }) => {
   const baseFields = [
     ...(file?.label === 'agent.yaml' || file?.layer === 'agent'
-      ? [{ key: 'name', kind: 'text' }]
+      ? [
+          { key: 'name', kind: 'text' },
+          { key: 'description', kind: 'text' },
+        ]
       : []),
     {
       key: 'template',
@@ -75,6 +78,13 @@ const buildFieldRows = ({ file, localData, effective, templates = [] }) => {
     { key: 'thinking', kind: 'cycle', choices: THINKING_CYCLE },
     { key: 'cwd', kind: 'text' },
     { key: 'groups', kind: 'list' },
+    {
+      key: 'discoverable',
+      kind: 'cycle',
+      choices: ['(unset)', 'true', 'false'],
+      asBool: true,
+    },
+    { key: 'peers', kind: 'list' },
     { key: 'resources', kind: 'list' },
     { key: 'prompts', kind: 'list' },
     { key: 'compaction.thresholdTokens', kind: 'number' },
@@ -196,10 +206,17 @@ const ConfigBuiltinPlugin =
         const curStr = field.isLocal ? String(field.localVal) : '(unset)'
         const idx = choices.indexOf(curStr)
         const nextVal = choices[(idx + 1) % choices.length]
+        const writeVal = field.asBool
+          ? nextVal === 'true'
+            ? true
+            : nextVal === 'false'
+              ? false
+              : nextVal
+          : nextVal
         await runtime?.patchYamlFile?.({
           filePath: picked.path,
           dotPath: field.key,
-          value: nextVal,
+          value: writeVal,
           unset: nextVal === '(unset)',
         })
         host.redraw()

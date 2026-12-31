@@ -15,6 +15,16 @@ const {
   openInEditorAsync,
 } = require('../../src/tui/editor')
 const { buildWhichKeyHints } = require('../../src/tui/keymap')
+const { renderAgentsPicker } = require('../../src/tui/panes/agentsPicker')
+
+const collectText = (node, out = []) => {
+  if (!node || typeof node !== 'object') return out
+  if (typeof node.text === 'string') out.push(node.text)
+  if (Array.isArray(node.inner)) {
+    for (const c of node.inner) collectText(c, out)
+  }
+  return out
+}
 
 const createMockStreams = () => {
   const stdin = new EventEmitter()
@@ -421,6 +431,25 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
         'deepseek/deepseek-v4-1243',
       )
       assert.equal(agentCfg.load('beta-ops')?.thinking, 'off')
+
+      // Setting a distinct given name + description surfaces in Agents list view
+      agentCfg.save('beta-ops', {
+        ...agentCfg.load('beta-ops'),
+        name: 'Beta',
+        description: 'Handles ops tasks',
+      })
+      await tui.runtime.refreshWorkspace()
+      const pickerView = collectText(
+        renderAgentsPicker({
+          state: tui.state,
+          loader: { agentsRoot: tmp },
+          plugins: tui.plugins,
+        }),
+      ).join('\n')
+      assert.equal(tui.state.agents[0].name, 'Beta')
+      assert.equal(tui.state.agents[0].description, 'Handles ops tasks')
+      assert.ok(pickerView.includes('Beta (beta-ops)'))
+      assert.ok(pickerView.includes('Handles ops tasks'))
 
       // Press `d` -> confirm -> `y` -> removes config
       stdin.emit('data', 'd')
@@ -1210,7 +1239,19 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       await new Promise((r) => setTimeout(r, 30))
       assert.equal(tui.state.focusRing, 'main')
 
-      // Edit Working Dir (row 1: field:cwd)
+      // Edit Description (row 1: field:description), then Working Dir (row 2: field:cwd)
+      stdin.emit('data', 'j')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'grpInlineInput')
+      stdin.emit('data', 'Engineering team group')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(
+        loader.groupStore.loadGroup('senior-sde').data.description,
+        'Engineering team group',
+      )
+
       stdin.emit('data', 'j')
       stdin.emit('data', '\r')
       await new Promise((r) => setImmediate(r))
@@ -1220,7 +1261,7 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       await new Promise((r) => setTimeout(r, 30))
       assert.equal(loader.groupStore.loadGroup('senior-sde').data.cwd, vaultDir)
 
-      // Move to Thinking (row 4: field:thinking) and cycle with Space -> 'off'
+      // Move to Thinking (field:thinking) and cycle with Space -> 'off'
       stdin.emit('data', 'j') // template
       stdin.emit('data', 'j') // model
       stdin.emit('data', 'j') // thinking
@@ -1231,9 +1272,31 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
         'off',
       )
 
-      // Move to Resources -> obsidian (rows: 5=tokens, 6=pct, 7=obsidian) and toggle with Space
+      // Move through Compact Tokens, Compact %, Discoverable -> cycle to false, Peers -> [groups], then Resources -> obsidian
       stdin.emit('data', 'j') // tokens
       stdin.emit('data', 'j') // pct
+      stdin.emit('data', 'j') // discoverable
+      stdin.emit('data', ' ')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(
+        loader.groupStore.loadGroup('senior-sde').data.discoverable,
+        true,
+      )
+      stdin.emit('data', ' ')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(
+        loader.groupStore.loadGroup('senior-sde').data.discoverable,
+        false,
+      )
+      stdin.emit('data', 'j') // peers
+      stdin.emit('data', '\r')
+      await new Promise((r) => setImmediate(r))
+      stdin.emit('data', 'groups')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 30))
+      assert.deepEqual(loader.groupStore.loadGroup('senior-sde').data.peers, [
+        'groups',
+      ])
       stdin.emit('data', 'j') // obsidian
       stdin.emit('data', ' ')
       await new Promise((r) => setTimeout(r, 30))

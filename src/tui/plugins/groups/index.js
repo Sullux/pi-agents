@@ -355,6 +355,7 @@ const GroupsBuiltinPlugin =
       } else if (
         (item.kind === 'text' ||
           item.kind === 'number' ||
+          item.kind === 'list' ||
           item.kind === 'envVar') &&
         !isSpace
       ) {

@@ -136,7 +136,7 @@ const renderScopeCard = ({ item, selected, onClick }) => {
             inner: [
               {
                 type: 'text',
-                text: `${indent}${selected ? '▸ ' : '  '}${dot} ${ag.slug}  [${statusWord}]`,
+                text: `${indent}${selected ? '▸ ' : '  '}${dot} ${ag.name && ag.name !== ag.slug ? `${ag.name} (${ag.slug})` : ag.slug}  [${statusWord}]`,
                 fg: selected ? THEME.accent : dotFg,
                 bold: true,
               },
@@ -147,7 +147,7 @@ const renderScopeCard = ({ item, selected, onClick }) => {
               },
               {
                 type: 'text',
-                text: `${indent}  ${ag.groups?.length ? `groups: ${ag.groups.join(',')}` : `cwd: ${ag.cwd || ag.home || '-'}`}${ag.queuedFollowUps ? ` • q:${ag.queuedFollowUps}` : ''}`,
+                text: `${indent}  ${ag.description ? ag.description : ag.groups?.length ? `groups: ${ag.groups.join(',')}` : `cwd: ${ag.cwd || ag.home || '-'}`}${ag.queuedFollowUps ? ` • q:${ag.queuedFollowUps}` : ''}`,
                 fg: THEME.muted,
               },
             ],

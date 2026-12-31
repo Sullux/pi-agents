@@ -4,10 +4,15 @@ const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
 const { normalizeCliFlags } = require('../config/settings')
 const { parseInlineYaml } = require('../config/yamlPatch')
+const { filterDiscoverableAgents } = require('../config/peers')
 const { scanSkillDir } = require('./skillsScan')
 const { toSlug } = require('../slug')
 
 const pad = (str, len) => String(str ?? '').padEnd(len)
+const clip = (str, len) => {
+  const s = String(str ?? '')
+  return s.length > len ? `${s.slice(0, Math.max(0, len - 1))}…` : s
+}
 
 const probeBridgeStatus = async ({
   agentsRoot,
@@ -52,6 +57,7 @@ const handleAgentsCollection = async ({
   tracker,
   contextManager,
   clientFactory = ControlClient,
+  env = process.env,
   fs = defaultFs,
   stdout,
   stderr,
@@ -99,6 +105,10 @@ const handleAgentsCollection = async ({
       rows.push({
         slug: entry.slug,
         name: resolved.name || entry.name || entry.id,
+        description: resolved.description || entry.description || null,
+        discoverable: resolved.discoverable !== false,
+        peers: resolved.peers || [],
+        groups: resolved.groups || [],
         template: resolved.template || null,
         model: resolved.model || null,
         thinking: resolved.thinking || null,
@@ -120,25 +130,50 @@ const handleAgentsCollection = async ({
       })
     }
 
+    const callerRef = flags.for
+      ? String(flags.for)
+      : !flags.all && env?.PAGE_AGENT
+        ? String(env.PAGE_AGENT)
+        : null
+    let visibleRows = rows
+    if (callerRef) {
+      let callerResolved = {}
+      try {
+        callerResolved = loader.resolveAgentSettings
+          ? loader.resolveAgentSettings(callerRef, flags).resolved
+          : {}
+      } catch {}
+      visibleRows = filterDiscoverableAgents({
+        caller: {
+          slug: toSlug(callerRef),
+          groups: callerResolved.groups || [],
+          peers: callerResolved.peers || [],
+        },
+        agents: rows,
+      })
+    }
+
     if (flags.json) {
-      stdout(JSON.stringify({ agents: rows }, null, 2))
+      stdout(JSON.stringify({ agents: visibleRows }, null, 2))
       return 0
     }
 
-    if (!rows.length) {
+    if (!visibleRows.length) {
       stdout(
         flags.running
           ? 'No active agent sessions running.'
-          : 'No registered agents.',
+          : callerRef
+            ? `No discoverable peer agents for '${toSlug(callerRef)}'.`
+            : 'No registered agents.',
       )
       return 0
     }
 
-    const header = `${pad('SLUG', 16)} ${pad('STATE', 14)} ${pad('PID', 8)} ${pad('CONTEXT', 22)} ${pad('MODEL', 28)} ${pad('QUEUE', 6)}`
+    const header = `${pad('SLUG', 20)} ${pad('NAME', 16)} ${pad('STATE', 12)} ${pad('PID', 7)} ${pad('CONTEXT', 20)} ${pad('MODEL', 24)} ${pad('QUEUE', 6)} DESCRIPTION`
     const lines = [header]
-    for (const r of rows) {
+    for (const r of visibleRows) {
       lines.push(
-        `${pad(r.slug, 16)} ${pad(r.state, 14)} ${pad(r.pid ? String(r.pid) : '-', 8)} ${pad(r.activeContext || '-', 22)} ${pad(r.model || '-', 28)} ${pad(String(r.queueDepth), 6)}`,
+        `${pad(clip(r.slug, 20), 20)} ${pad(clip(r.name, 16), 16)} ${pad(clip(r.state, 12), 12)} ${pad(r.pid ? String(r.pid) : '-', 7)} ${pad(clip(r.activeContext || '-', 20), 20)} ${pad(clip(r.model || '-', 24), 24)} ${pad(String(r.queueDepth), 6)} ${r.description || '-'}`,
       )
     }
     stdout(lines.join('\n'))
@@ -149,7 +184,7 @@ const handleAgentsCollection = async ({
     const [name, ...yamlRest] = args
     if (!name) {
       stderr(
-        'Usage: page agents add <name> [yaml] [--template <t>] [--model <m>] [--thinking <t>] [--home <path>] [--json]',
+        'Usage: page agents add <id-or-name> [yaml] [--name "<givenName>"] [--description "<desc>"] [--discoverable true|false] [--peers <a,b>] [--template <t>] [--model <m>] [--thinking <t>] [--home <path>] [--json]',
       )
       return 1
     }
@@ -284,13 +319,15 @@ const handleAgentEntity = async ({
     }
 
     const lines = [
-      `Agent: ${payload.slug} (${payload.name})`,
+      `Agent: ${payload.slug} (name: ${payload.name})`,
+      ...(resolved.description ? [`Description: ${resolved.description}`] : []),
       `Config: ${payload.configFile || '(none)'}`,
       `Template: ${formatValue(resolved.template)}`,
       `Model: ${formatValue(resolved.model)} | Thinking: ${formatValue(resolved.thinking)}`,
       `Home: ${formatValue(resolved.home)}`,
       `CWD: ${formatValue(resolved.cwd || resolved.home)}`,
       `Groups: ${formatValue(resolved.groups)}`,
+      `Discoverable: ${resolved.discoverable !== false ? 'true' : 'false'} | Peers: ${formatValue(resolved.peers)}`,
       `Resources: ${formatValue(resolved.resources)}`,
       `Prompts: ${formatValue(resolved.promptFiles)}`,
       `Active Context: ${formatValue(ctxState.active || resolved.context)}`,
@@ -413,6 +450,74 @@ const handleAgentEntity = async ({
       stderr(`Error: ${err.message}`)
       return 1
     }
+  }
+
+  if (verb === 'peers') {
+    const callerResolved = loader.resolveAgentSettings
+      ? loader.resolveAgentSettings(agentId, flags).resolved
+      : loaded.data || {}
+    const entries = loader.agent.listEntries
+      ? loader.agent.listEntries()
+      : (loader.agent.list() || []).map((id) => ({
+          id,
+          slug: toSlug(id),
+          name: id,
+        }))
+    const sessions = tracker ? tracker.listSessions() : []
+    const sessionBySlug = new Map(sessions.map((s) => [toSlug(s.agent), s]))
+    const candidates = entries.map((e) => {
+      let r = {}
+      try {
+        r = loader.resolveAgentSettings
+          ? loader.resolveAgentSettings(e.id, flags).resolved
+          : {}
+      } catch {}
+      const sess = sessionBySlug.get(e.slug)
+      return {
+        slug: e.slug,
+        name: r.name || e.name || e.id,
+        description: r.description || e.description || null,
+        discoverable: r.discoverable !== false,
+        groups: r.groups || [],
+        running: Boolean(sess),
+      }
+    })
+    const peers = filterDiscoverableAgents({
+      caller: {
+        slug,
+        groups: callerResolved.groups || [],
+        peers: callerResolved.peers || [],
+      },
+      agents: candidates,
+    })
+    if (flags.json) {
+      stdout(
+        JSON.stringify(
+          {
+            agent: slug,
+            discoverable: callerResolved.discoverable !== false,
+            configuredPeers: callerResolved.peers || [],
+            peers,
+          },
+          null,
+          2,
+        ),
+      )
+      return 0
+    }
+    if (!peers.length) {
+      stdout(`No authorized peers for '${slug}'.`)
+      return 0
+    }
+    const header = `${pad('SLUG', 20)} ${pad('NAME', 16)} ${pad('STATE', 10)} ${pad('ACCESS', 14)} ${pad('GROUPS', 18)} DESCRIPTION`
+    const lines = [header]
+    for (const p of peers) {
+      lines.push(
+        `${pad(clip(p.slug, 20), 20)} ${pad(clip(p.name, 16), 16)} ${pad(p.running ? 'running' : 'stopped', 10)} ${pad(p.accessReason || '-', 14)} ${pad(clip((p.groups || []).join(',') || '-', 18), 18)} ${p.description || '-'}`,
+      )
+    }
+    stdout(lines.join('\n'))
+    return 0
   }
 
   if (verb === 'remove') {

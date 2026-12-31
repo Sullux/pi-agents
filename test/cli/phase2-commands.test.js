@@ -46,11 +46,11 @@ describe('Phase 2 CLI commands (agents.<slug> set/get/unset, start, status, last
       await cli.run(['agents.alpha-pm', 'get', '--thinking', 'high']),
       0,
     )
-    assert.ok(out[0].includes('Agent: alpha-pm (Alpha PM)'))
+    assert.ok(out[0].includes('Agent: alpha-pm (name: Alpha PM)'))
     assert.ok(out[0].includes('Template: gh-collaborator'))
     assert.ok(out[0].includes('Thinking: high'))
     assert.ok(out[0].includes('thresholdTokens=200000'))
-    assert.ok(out[0].includes('Skills (config): coordinate'))
+    assert.ok(out[0].includes('Skills (config): page, coordinate'))
 
     out.length = 0
     assert.equal(

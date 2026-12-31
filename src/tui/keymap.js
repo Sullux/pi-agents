@@ -261,6 +261,7 @@ const KeyRouter = ({
     if (!ov || ov.kind !== 'createAgent') return
     const res = await runtime.createAgent({
       name: ov.name,
+      description: ov.description,
       template: ov.templates[ov.templateIdx] || '(none)',
       model: ov.model,
       thinking: THINKING_CHOICES[ov.thinkingIdx] || '(inherit)',
@@ -322,11 +323,12 @@ const KeyRouter = ({
     }
     if (state.overlay.kind === 'createAgent') {
       const ov = state.overlay
-      const fields = ['name', 'template', 'model', 'thinking']
+      const fields = ['name', 'template', 'model', 'thinking', 'description']
       const curIdx = Math.max(0, fields.indexOf(ov.field))
       const focusField = (field) => {
         ov.field = field
         if (field === 'name') setFocus?.('createAgentNameInput')
+        else if (field === 'description') setFocus?.('createAgentDescInput')
         else setFocus?.('createAgentOverlay')
       }
       if (stroke === 'tab' || stroke === 'down') {

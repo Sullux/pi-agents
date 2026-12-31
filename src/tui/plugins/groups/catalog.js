@@ -60,6 +60,15 @@ const buildGroupEditorItems = ({
       placeholder: group.slug,
     },
     {
+      id: 'field:description',
+      section: 'Basics & Runtime',
+      kind: 'text',
+      key: 'description',
+      label: 'Description',
+      value: d.description || '',
+      placeholder: '(optional group description)',
+    },
+    {
       id: 'field:cwd',
       section: 'Basics & Runtime',
       kind: 'text',
@@ -112,6 +121,25 @@ const buildGroupEditorItems = ({
       label: 'Compact %',
       value: comp.thresholdPercent ? String(comp.thresholdPercent) : '',
       placeholder: '(inherit)',
+    },
+    {
+      id: 'field:discoverable',
+      section: 'Discovery & Peers',
+      kind: 'cycle',
+      key: 'discoverable',
+      label: 'Discoverable',
+      value:
+        d.discoverable === undefined ? '(inherit)' : String(d.discoverable),
+      options: ['(inherit)', 'true', 'false'],
+    },
+    {
+      id: 'field:peers',
+      section: 'Discovery & Peers',
+      kind: 'list',
+      key: 'peers',
+      label: 'Peers',
+      value: Array.isArray(d.peers) ? d.peers.join(', ') : d.peers || '',
+      placeholder: '(*, groups, none, or agent slugs)',
     },
   ]
 

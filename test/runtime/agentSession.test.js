@@ -65,6 +65,8 @@ describe('agentSession (persistent Pi launcher)', () => {
 
     const env = resolveChildEnv({
       agent: 'Alpha',
+      name: 'Alpha Assistant',
+      description: 'Primary coordinator',
       home: '/tmp/agents/Alpha',
       socketPath: '/tmp/alpha.sock',
       model: 'openai/gpt-5',
@@ -80,6 +82,8 @@ describe('agentSession (persistent Pi launcher)', () => {
     })
     assert.equal(env.PAGE_CONTROL_SOCKET, '/tmp/alpha.sock')
     assert.equal(env.PAGE_AGENT, 'Alpha')
+    assert.equal(env.PAGE_AGENT_DISPLAY_NAME, 'Alpha Assistant')
+    assert.equal(env.PAGE_AGENT_DESCRIPTION, 'Primary coordinator')
     assert.equal(env.PAGE_AGENT_HOME, '/tmp/agents/Alpha')
     assert.equal(env.COMPACT_MAX_CONTEXT_TOKENS, '512000')
     assert.equal(env.COMPACT_TOKENS, '225000')

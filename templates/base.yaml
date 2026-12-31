@@ -5,8 +5,12 @@ compaction:
   preserve:
     - Key domain decisions, schema/config updates, and completed or pending tasks.
     - Exact file paths, command outputs, symbol names, and error messages.
-skills: []
+discoverable: true
+skills:
+  - page
 extensions: []
 contextRoots: []
-instructions: []
+instructions:
+  - You are running inside the persistent Pi Agents (page) runtime. Your session persists across turns and compactions; prompts may arrive from the user, automated workflows, or peer agents.
+  - Consult the 'page' skill before interacting with the runtime or other agents, and only contact peer agents when directed by the user or an authorized workflow/room.
 env: {}

@@ -11,9 +11,12 @@ const {
   mergeEnv,
 } = require('./template')
 const { GroupStore } = require('../groups/store')
+const { normalizeBool } = require('./peers')
 
 const SCALAR_FIELDS = [
   'name',
+  'description',
+  'discoverable',
   'template',
   'model',
   'thinking',
@@ -29,6 +32,7 @@ const LIST_FIELDS = [
   'extensions',
   'contextRoots',
   'instructions',
+  'peers',
 ]
 const COMPACTION_SCALARS = [
   'thresholdTokens',
@@ -45,12 +49,25 @@ const isExplicitPath = (ref = '') =>
 
 const normalizeCliFlags = (flags = {}) => {
   const out = {}
+  if (flags.name !== undefined) out.name = String(flags.name)
+  if (flags.description !== undefined) {
+    out.description = String(flags.description)
+  }
+  if (flags.discoverable !== undefined) {
+    out.discoverable = normalizeBool(flags.discoverable, true)
+  }
   if (flags.template) out.template = String(flags.template)
   if (flags.model) out.model = String(flags.model)
   if (flags.thinking) out.thinking = String(flags.thinking)
   if (flags.home) out.home = String(flags.home)
   if (flags.context) out.context = String(flags.context)
   if (flags.cwd) out.cwd = String(flags.cwd)
+  if (flags.peers !== undefined) {
+    out.peers = String(flags.peers)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
   if (flags.group) {
     out.groups = String(flags.group)
       .split(',')
@@ -178,6 +195,8 @@ const SettingsResolver = ({
       agentLoaded?.id || (agentName ? toSlug(agentName) || agentName : null)
     const resolved = {
       name: agentLoaded?.name || agentName || null,
+      description: null,
+      discoverable: true,
       template: templateRef || null,
       model: sys.defaultModel,
       thinking: sys.defaultThinking,
@@ -192,6 +211,7 @@ const SettingsResolver = ({
       extensions: [],
       contextRoots: [],
       instructions: [],
+      peers: [],
       env: { ...(sys.defaultEnv || {}) },
       compaction: {
         thresholdTokens: 225000,
@@ -309,7 +329,9 @@ const SettingsResolver = ({
           const val =
             key === 'home' || key === 'cwd'
               ? expandHome(String(data[key]), homeDir)
-              : data[key]
+              : key === 'discoverable'
+                ? normalizeBool(data[key], true)
+                : data[key]
           const action =
             resolved[key] !== null && resolved[key] !== undefined
               ? 'override'

@@ -1,6 +1,7 @@
 const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
 const { ensureTargetContext } = require('../bridge/ensureContext')
+const { canInteract } = require('../config/peers')
 const { toSlug } = require('../slug')
 
 const handleControlCommand = async ({
@@ -12,6 +13,7 @@ const handleControlCommand = async ({
   contextManager,
   agentsRoot,
   clientFactory = ControlClient,
+  env = process.env,
   onControlEvent,
   stdout,
   stderr,
@@ -38,6 +40,36 @@ const handleControlCommand = async ({
         : `page agents.${slug} ${verb} "<message>" [--await] [--context <ctx>] [--coalesce <key>] [--pull-cmd <cmd>] [--stream-events] [--json]`
     stderr(`Usage: ${sig}`)
     return 1
+  }
+
+  const callerSlug = env?.PAGE_AGENT ? toSlug(env.PAGE_AGENT) : null
+  if (callerSlug && callerSlug !== slug && loader?.resolveAgentSettings) {
+    let callerResolved = {}
+    let targetResolved = {}
+    try {
+      callerResolved = loader.resolveAgentSettings(callerSlug, flags).resolved
+    } catch {}
+    try {
+      targetResolved = loader.resolveAgentSettings(agentId, flags).resolved
+    } catch {}
+    const decision = canInteract({
+      caller: {
+        slug: callerSlug,
+        groups: callerResolved.groups || [],
+        peers: callerResolved.peers || [],
+      },
+      target: {
+        slug,
+        discoverable: targetResolved.discoverable !== false,
+        groups: targetResolved.groups || [],
+      },
+    })
+    if (!decision.allowed) {
+      stderr(
+        `Error: Agent '${callerSlug}' is not authorized to interact with '${slug}' (${decision.reason}; check 'discoverable' / 'peers' in agent or group config).`,
+      )
+      return 1
+    }
   }
 
   const socketPath = resolveControlSocketPath({ agentsRoot, agent: agentId })

@@ -125,6 +125,7 @@ const TuiRuntime = ({
 
   const createAgent = async ({
     name,
+    description = null,
     template = null,
     model = null,
     thinking = null,
@@ -132,6 +133,9 @@ const TuiRuntime = ({
     const cleanName = String(name || '').trim()
     if (!cleanName) return { ok: false, error: 'Agent name is required.' }
     const payload = {}
+    if (description && String(description).trim()) {
+      payload.description = String(description).trim()
+    }
     if (template && template !== '(none)') payload.template = template
     if (model && String(model).trim()) payload.model = String(model).trim()
     if (thinking && thinking !== '(inherit)') payload.thinking = thinking
@@ -255,7 +259,10 @@ const TuiRuntime = ({
       agents.push({
         id: entry.id || entry.slug,
         slug: entry.slug,
-        name: entry.name || entry.slug,
+        name: resolved.name || entry.name || entry.slug,
+        description: resolved.description || entry.description || '',
+        discoverable: resolved.discoverable !== false,
+        peers: resolved.peers || [],
         running: Boolean(sess),
         pid: sess?.pid || null,
         busy: Boolean(status?.isStreaming),
@@ -793,8 +800,12 @@ const TuiRuntime = ({
             .map((e) => loader.resolveExtensionPath(e, resolved.home))
             .filter(Boolean)
         : []
+      const displayName = resolved.name || ag.slug
+      const identityLine = `Your agent ID/slug is '${ag.slug}' and your given name is '${displayName}'${resolved.description ? ` (${resolved.description})` : ''}. Use '${ag.slug}' in CLI/control calls and '${displayName}' when addressed by name.`
       const started = await startImpl({
         agent: ag.slug,
+        name: displayName,
+        description: resolved.description || null,
         home: resolved.home,
         context: ctxRes.context,
         sessionsDir: contextManager.getSessionsDir(ag.slug),
@@ -807,7 +818,7 @@ const TuiRuntime = ({
         compaction: resolved.compaction,
         contextRoots: resolved.contextRoots,
         promptFiles: resolved.promptFiles || [],
-        instructions: resolved.instructions,
+        instructions: [identityLine, ...(resolved.instructions || [])],
         interactive: false,
         sessionTracker: tracker,
       })
