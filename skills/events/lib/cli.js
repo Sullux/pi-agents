@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { EventsClient } = require('./client')
 const { deriveAgentChannelId, sendAgentMessage } = require('./coms')
+const { getAgentInboxStatus, setAgentInboxEnabled } = require('./agentInbox')
 const { loadEventsConfig } = require('./config')
 const {
   daemonStatus,
@@ -133,6 +134,8 @@ Commands:
     [--follow <agent> [--context <ctx>]] [--forward <url>] [--exec <cmd>] [--once]
   hooks <add|list|remove>         Persist durable event -> agent/forward/exec subscriptions
     [--for-agent <agent>]
+  inbox <status|enable|disable> [<agent>]
+    Manage an agent's async event-bus message inbox hook [--context <ctx>]
   router <start|stop|status>      Run persistent hooks over SSE (--foreground optional)
 
 Global Options:
@@ -393,6 +396,46 @@ const EventsCli = ({
         process.once('SIGINT', stop)
         process.once('SIGTERM', stop)
       })
+    }
+
+    if (cmd === 'inbox') {
+      const sub = positionals[1] || 'status'
+      const agentSlug = String(
+        positionals[2] || flags.agent || env.PAGE_AGENT || '',
+      ).trim()
+      if (!agentSlug) {
+        throw new Error('Usage: events inbox <status|enable|disable> <agent>')
+      }
+      if (sub === 'status') {
+        const st = getAgentInboxStatus({
+          hooksPath: config.hooksPath,
+          hooksDir: config.hooksDir,
+          agentSlug,
+        })
+        stdout(
+          flags.json
+            ? `${JSON.stringify({ agent: agentSlug, ...st }, null, 2)}\n`
+            : `${agentSlug}: ${st.enabled ? 'enabled' : 'disabled'}${st.activeHook ? ` (hook: ${st.activeHook.id})` : st.disabledHook ? ` (hook disabled: ${st.disabledHook.id})` : ' (no hook)'}\n`,
+        )
+        return 0
+      }
+      if (sub === 'enable' || sub === 'disable') {
+        const enabled = sub === 'enable'
+        const res = setAgentInboxEnabled({
+          hooksPath: config.hooksPath,
+          hooksDir: config.hooksDir,
+          agentSlug,
+          enabled,
+          ...(flags.context ? { context: String(flags.context) } : {}),
+        })
+        stdout(
+          flags.json
+            ? `${JSON.stringify({ agent: agentSlug, ...res }, null, 2)}\n`
+            : `${agentSlug}: ${res.enabled ? 'enabled' : 'disabled'} (${res.action})\n`,
+        )
+        return 0
+      }
+      throw new Error(`Unknown inbox subcommand: ${sub}`)
     }
 
     if (cmd === 'hooks') {

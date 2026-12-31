@@ -18,6 +18,10 @@ const {
   ensureRouterIfHooks,
 } = require('../lib/hooks')
 const {
+  getAgentInboxStatus,
+  setAgentInboxEnabled,
+} = require('../lib/agentInbox')
+const {
   buildFlowGraph,
   describeHookTarget,
   discoverSkillManifests,
@@ -437,6 +441,57 @@ module.exports = (host) => {
     icon: { svg: SVG_ICON, text: '⚡' },
     gotoKey: 'e',
     scopes: ['profile', 'agent', 'context'],
+
+    getAgentSettings: ({ scope }) => {
+      const slug = scope?.agent?.slug
+      if (!slug) return []
+      const cfg = getCfg()
+      const inbox = getAgentInboxStatus({
+        hooksPath: cfg.hooksPath,
+        hooksDir: cfg.hooksDir,
+        agentSlug: slug,
+        fs,
+      })
+      const rStatus = routerStatus({ config: cfg, fs })
+      const statusText = inbox.enabled
+        ? rStatus.running
+          ? `hook: ${inbox.activeHook.id}`
+          : `hook: ${inbox.activeHook.id}; router stopped`
+        : inbox.disabledHook
+          ? `hook disabled: ${inbox.disabledHook.id}`
+          : 'no events hook'
+
+      return [
+        {
+          id: 'events.receiveAgentMessages',
+          key: 'receiveAgentMessages',
+          source: 'events',
+          value: inbox.enabled,
+          statusText,
+          toggle: async (nextVal = null) => {
+            const next = nextVal === null ? !inbox.enabled : Boolean(nextVal)
+            const res = setAgentInboxEnabled({
+              hooksPath: cfg.hooksPath,
+              hooksDir: cfg.hooksDir,
+              agentSlug: slug,
+              enabled: next,
+              fs,
+            })
+            if (next && state.daemon.running && !state.router.running) {
+              ensureRouterIfHooks({
+                config: cfg,
+                scriptPath: path.resolve(__dirname, '../scripts/events.js'),
+                fs,
+              })
+            }
+            loadLocal()
+            return next
+              ? `Enabled async agent inbox (${res.hook?.id || 'hook'})`
+              : `Disabled async agent inbox for '${slug}'`
+          },
+        },
+      ]
+    },
 
     onMount: async () => {
       await refresh()

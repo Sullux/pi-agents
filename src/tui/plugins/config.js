@@ -61,9 +61,16 @@ const parseFieldInput = (field, rawText) => {
   return { value: trimmed }
 }
 
-const buildFieldRows = ({ file, localData, effective, templates = [] }) => {
+const buildFieldRows = ({
+  file,
+  localData,
+  effective,
+  templates = [],
+  pluginSettings = [],
+}) => {
+  const isAgentFile = file?.label === 'agent.yaml' || file?.layer === 'agent'
   const baseFields = [
-    ...(file?.label === 'agent.yaml' || file?.layer === 'agent'
+    ...(isAgentFile
       ? [
           { key: 'name', kind: 'text' },
           { key: 'description', kind: 'text' },
@@ -85,6 +92,13 @@ const buildFieldRows = ({ file, localData, effective, templates = [] }) => {
       asBool: true,
     },
     { key: 'peers', kind: 'list' },
+    ...(isAgentFile
+      ? pluginSettings.map((s) => ({
+          key: s.key,
+          kind: 'pluginToggle',
+          setting: s,
+        }))
+      : []),
     { key: 'resources', kind: 'list' },
     { key: 'prompts', kind: 'list' },
     { key: 'compaction.thresholdTokens', kind: 'number' },
@@ -95,6 +109,7 @@ const buildFieldRows = ({ file, localData, effective, templates = [] }) => {
   ]
 
   return baseFields.map((f) => {
+    if (f.kind === 'pluginToggle') return f
     const localVal = getByDotPath(localData, f.key)
     const isLocal = localVal !== undefined
     const effVal = getByDotPath(effective?.resolved || {}, f.key)
@@ -132,7 +147,19 @@ const ConfigBuiltinPlugin =
         provenance: {},
       }
       const templates = runtime?.listAvailableTemplates?.() || []
-      return buildFieldRows({ file: picked, localData, effective, templates })
+      const pluginSettings =
+        picked?.layer === 'agent' &&
+        picked?.group !== 'inherited' &&
+        scope?.agent?.slug
+          ? host.getAgentSettings?.(scope) || []
+          : []
+      return buildFieldRows({
+        file: picked,
+        localData,
+        effective,
+        templates,
+        pluginSettings,
+      })
     }
 
     const readPreview = (filePath) => {
@@ -199,6 +226,12 @@ const ConfigBuiltinPlugin =
             host.redraw()
           },
         })
+        return
+      }
+      if (field.kind === 'pluginToggle') {
+        const msg = await field.setting?.toggle?.()
+        if (msg) host.notify?.(String(msg), 'ok')
+        host.redraw()
         return
       }
       if (field.kind === 'cycle') {
@@ -462,11 +495,22 @@ const ConfigBuiltinPlugin =
                                       ],
                                     }
                                   }
-                                  const valText = f.isLocal
-                                    ? formatVal(f.localVal)
-                                    : f.effVal !== undefined
-                                      ? `${formatVal(f.effVal)}  (inherited${f.prov ? `: ${f.prov}` : ''})`
-                                      : '(unset)'
+                                  const isPluginToggle =
+                                    f.kind === 'pluginToggle'
+                                  const valText = isPluginToggle
+                                    ? `${f.setting?.value ? 'true' : 'false'}${f.setting?.statusText ? `  (${f.setting.statusText})` : ''}`
+                                    : f.isLocal
+                                      ? formatVal(f.localVal)
+                                      : f.effVal !== undefined
+                                        ? `${formatVal(f.effVal)}  (inherited${f.prov ? `: ${f.prov}` : ''})`
+                                        : '(unset)'
+                                  const valFg = isPluginToggle
+                                    ? f.setting?.value
+                                      ? THEME.green
+                                      : THEME.muted
+                                    : f.isLocal
+                                      ? THEME.green
+                                      : THEME.muted
                                   return {
                                     type: 'layout',
                                     direction: 'horizontal',
@@ -487,9 +531,7 @@ const ConfigBuiltinPlugin =
                                       {
                                         type: 'text',
                                         text: valText,
-                                        fg: f.isLocal
-                                          ? THEME.green
-                                          : THEME.muted,
+                                        fg: valFg,
                                         width: 'fill',
                                       },
                                     ],
@@ -550,6 +592,15 @@ const ConfigBuiltinPlugin =
           }
           if (stroke === 'u' || stroke === 'backspace' || stroke === 'delete') {
             const f = fields[Math.min(fields.length - 1, fieldCursor)]
+            if (f?.kind === 'pluginToggle') {
+              if (f.setting?.value) {
+                Promise.resolve(f.setting.toggle(false)).then((msg) => {
+                  if (msg) host.notify?.(String(msg), 'ok')
+                  host.redraw()
+                })
+              }
+              return true
+            }
             if (f && picked) {
               runtime?.patchYamlFile?.({
                 filePath: picked.path,

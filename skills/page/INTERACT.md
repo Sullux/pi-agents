@@ -34,7 +34,7 @@ page agents.$PAGE_AGENT peers # Shows your resolved peer authorization rules
      ```bash
      events msg --to <target-slug> --from $PAGE_AGENT "Please review PR #42"
      ```
-   - Requires the target to have a hook (`events hooks add --for-agent <target-slug>`) and `events router` running.
+   - Requires the target to have an enabled inbox hook (`events inbox enable <target-slug>`, or `receiveAgentMessages` in `page tui` Config) and `events router` running.
 3. **Direct turn on a running authorized agent → `page agents.<slug> follow`**
    - Best for immediate execution or synchronous `--await` request/reply when the target is running:
      ```bash

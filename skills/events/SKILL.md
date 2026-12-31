@@ -28,6 +28,8 @@ events query [--type "email.*"] [--where account=work] [--limit 50]
 
 # Inter-agent messaging over coms.interaction.emitted (type: "agent")
 events msg --to researcher --from assistant "Please review PR #42"
+events inbox enable researcher
+events inbox status researcher
 events hooks add --for-agent researcher --context "Agent Inbox"
 
 # Live SSE subscriptions & persistent hooks router (defaults to from=now)

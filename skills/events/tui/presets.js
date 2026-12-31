@@ -1,3 +1,4 @@
+const { deriveAgentChannelId } = require('../lib/coms')
 const { parseFieldState, renderEnvInputRow } = require('./envField')
 
 const toSlug = (v) =>
@@ -66,6 +67,7 @@ const buildRulesFromPreset = (preset, values) => {
   }
   const acct = vars.account || '*'
   vars.accountSlug = acct === '*' ? 'all' : toSlug(acct) || 'all'
+  vars.agentChannelId = vars.agent ? deriveAgentChannelId(vars.agent) : ''
 
   return (preset.rules || []).map((r) => {
     const id = interpolateVars(r.id, vars)
@@ -88,6 +90,9 @@ const buildRulesFromPreset = (preset, values) => {
       id,
       enabled: true,
       ...(r.type ? { type: r.type } : {}),
+      ...(r.recipientChannelId
+        ? { recipientChannelId: interpolateVars(r.recipientChannelId, vars) }
+        : {}),
       ...(where.length ? { where } : {}),
       from: 'now',
       handler: r.handler || 'agent',

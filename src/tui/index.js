@@ -232,6 +232,18 @@ const createPageTui = ({
       app?.loader?.loadFile?.(absPath, modules) || YAML.parse,
     listAgents: () => state.agents,
     listContexts: () => state.contexts,
+    getAgentSettings: (scope) => {
+      if (!scope?.agent?.slug) return []
+      const out = []
+      for (const p of getPlugins()) {
+        if (typeof p.getAgentSettings !== 'function') continue
+        try {
+          const rows = p.getAgentSettings({ scope, agent: scope.agent })
+          if (Array.isArray(rows)) out.push(...rows)
+        } catch {}
+      }
+      return out
+    },
     profileRoot: resolveProfileRoot(loader),
     agentsRoot: loader?.agentsRoot || null,
     homeDir,

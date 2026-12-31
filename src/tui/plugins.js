@@ -114,6 +114,10 @@ const normalizePluginInstance = (instance, fallbackId, fallbackName) => ({
     typeof instance.renderBadge === 'function' ? instance.renderBadge : null,
   renderMain:
     typeof instance.renderMain === 'function' ? instance.renderMain : null,
+  getAgentSettings:
+    typeof instance.getAgentSettings === 'function'
+      ? instance.getAgentSettings
+      : null,
   actions: Array.isArray(instance.actions) ? instance.actions : [],
   onScopeChange:
     typeof instance.onScopeChange === 'function'

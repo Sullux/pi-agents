@@ -1,5 +1,22 @@
 skill: events
 name: Events
+presets:
+  - id: agent-inbox
+    name: Agent Message Inbox (events msg)
+    description: Route coms.interaction.emitted messages addressed to an agent via follow
+    inputs:
+      - key: agent
+        label: Target Agent
+        type: agent
+        default: assistant
+    rules:
+      - id: agent-{{agent}}
+        type: coms.interaction.emitted
+        recipientChannelId: '{{agentChannelId}}'
+        handler: agent
+        params:
+          agent: '{{agent}}'
+          mode: follow
 emits:
   - type: schedule.fired
     summary: Generic cron/interval schedule event from schedules-plugin

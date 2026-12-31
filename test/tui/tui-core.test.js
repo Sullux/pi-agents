@@ -769,6 +769,61 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       assert.equal(cfgFiles[1].exists, false)
       assert.ok(cfgFiles.some((f) => f.group === 'inherited'))
 
+      // Verify Config plugin surfaces Events' computed receiveAgentMessages toggle and stays synced with hooks/
+      const agentScope = {
+        level: 'agent',
+        profile: 'work',
+        agent: { slug: 'alpha', name: 'Alpha' },
+        context: null,
+      }
+      const {
+        getAgentInboxStatus,
+      } = require('../../skills/events/lib/agentInbox')
+      const evDir = path.join(profileRoot, '.page', 'events')
+      const { loadEventsConfig } = require('../../skills/events/lib/config')
+      const evCfg = loadEventsConfig({ dirFlag: evDir })
+
+      const cfgPlugin = tui.plugins.find((p) => p.id === 'config')
+      const initialView = collectText(
+        cfgPlugin.renderMain({ width: 100, height: 30, scope: agentScope }),
+      ).join('\n')
+      assert.ok(initialView.includes('receiveAgentMessages'))
+      assert.ok(initialView.includes('false  (no events hook)'))
+
+      // Toggle via host.getAgentSettings -> creates hook in events/hooks/agent-alpha.yaml
+      const settings = tui.host.getAgentSettings(agentScope)
+      const inboxSetting = settings.find(
+        (s) => s.key === 'receiveAgentMessages',
+      )
+      assert.ok(inboxSetting)
+      assert.equal(inboxSetting.value, false)
+      await inboxSetting.toggle()
+      assert.equal(
+        getAgentInboxStatus({
+          hooksPath: evCfg.hooksPath,
+          hooksDir: evCfg.hooksDir,
+          agentSlug: 'alpha',
+        }).enabled,
+        true,
+      )
+      const enabledView = collectText(
+        cfgPlugin.renderMain({ width: 100, height: 30, scope: agentScope }),
+      ).join('\n')
+      assert.ok(enabledView.includes('true  (hook: agent-alpha'))
+
+      // Toggle off -> disables non-destructively (enabled: false)
+      await tui.host
+        .getAgentSettings(agentScope)
+        .find((s) => s.key === 'receiveAgentMessages')
+        .toggle()
+      const afterOff = getAgentInboxStatus({
+        hooksPath: evCfg.hooksPath,
+        hooksDir: evCfg.hooksDir,
+        agentSlug: 'alpha',
+      })
+      assert.equal(afterOff.enabled, false)
+      assert.equal(afterOff.disabledHook?.id, 'agent-alpha')
+
       // Open Global Profile -> jump to Email via `g m` -> press `n` -> fill ID + Email -> Enter
       stdin.emit('data', '\r')
       await new Promise((r) => setTimeout(r, 20))

@@ -574,4 +574,105 @@ describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, fed
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('computes agent inbox status semantically, toggles non-destructively, and supports `events inbox` CLI', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-events-inbox-'))
+    const { EventsCli } = require('../../skills/events/lib/cli')
+    const {
+      getAgentInboxStatus,
+      setAgentInboxEnabled,
+    } = require('../../skills/events/lib/agentInbox')
+    const { saveHookRule } = require('../../skills/events/lib/hooks')
+    const { deriveAgentChannelId } = require('../../skills/events/lib/coms')
+
+    try {
+      const hooksPath = path.join(tmp, 'subscriptions.yaml')
+      const hooksDir = path.join(tmp, 'hooks')
+
+      // Initially false
+      assert.equal(
+        getAgentInboxStatus({ hooksPath, hooksDir, agentSlug: 'alpha' })
+          .enabled,
+        false,
+      )
+
+      // Manual custom-ID hook is recognized semantically as enabled=true
+      saveHookRule({
+        hooksPath,
+        hooksDir,
+        hook: {
+          id: 'custom-alpha-inbox',
+          enabled: true,
+          type: 'coms.interaction.emitted',
+          recipientChannelId: deriveAgentChannelId('alpha'),
+          handler: 'agent',
+          params: {
+            agent: 'alpha',
+            mode: 'follow',
+            prompt: 'Custom prompt: {{payload.body}}',
+          },
+        },
+      })
+      const detected = getAgentInboxStatus({
+        hooksPath,
+        hooksDir,
+        agentSlug: 'alpha',
+      })
+      assert.equal(detected.enabled, true)
+      assert.equal(detected.activeHook.id, 'custom-alpha-inbox')
+
+      // Toggling false disables non-destructively (preserving custom prompt)
+      const dis = setAgentInboxEnabled({
+        hooksPath,
+        hooksDir,
+        agentSlug: 'alpha',
+        enabled: false,
+      })
+      assert.equal(dis.action, 'disabled')
+      assert.equal(
+        getAgentInboxStatus({ hooksPath, hooksDir, agentSlug: 'alpha' })
+          .enabled,
+        false,
+      )
+
+      // Toggling true re-enables the existing customized hook
+      const en = setAgentInboxEnabled({
+        hooksPath,
+        hooksDir,
+        agentSlug: 'alpha',
+        enabled: true,
+      })
+      assert.equal(en.action, 'enabled')
+      assert.equal(en.hook.id, 'custom-alpha-inbox')
+      assert.equal(en.hook.params.prompt, 'Custom prompt: {{payload.body}}')
+
+      // CLI `events inbox enable|status|disable` creates default hook for new agent
+      const out = []
+      const cli = EventsCli({
+        stdout: (s) => out.push(s),
+        stderr: () => {},
+      })
+      assert.equal(
+        await cli.run(['inbox', 'enable', 'beta', '--dir', tmp, '--json']),
+        0,
+      )
+      const enJson = JSON.parse(out.at(-1))
+      assert.equal(enJson.enabled, true)
+      assert.equal(enJson.hook.id, 'agent-beta')
+
+      assert.equal(
+        await cli.run(['inbox', 'status', 'beta', '--dir', tmp, '--json']),
+        0,
+      )
+      assert.equal(JSON.parse(out.at(-1)).enabled, true)
+
+      assert.equal(
+        await cli.run(['inbox', 'disable', 'beta', '--dir', tmp, '--json']),
+        0,
+      )
+      assert.equal(JSON.parse(out.at(-1)).enabled, false)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })
