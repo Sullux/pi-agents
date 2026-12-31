@@ -314,6 +314,27 @@ module.exports = (host) => {
       })
   }
 
+  const reloadTelegramServices = async ({ cfgPath, cfg } = {}) => {
+    const eventsDir = host.profileRoot
+      ? path.join(host.profileRoot, '.page', 'events')
+      : null
+    const conn = resolveEventsEndpoint({ eventsDir })
+    await ensureTelegramDaemonReady({
+      conn,
+      telegramConfigPath: cfgPath,
+      forceRestart: true,
+      noAutostart: true,
+    }).catch(() => {})
+    if (bridgeStatus({ config: cfg }).running) {
+      const freshCfg = loadTelegramConfig({ configPath: cfgPath })
+      await stopBridge({ config: freshCfg }).catch(() => {})
+      await startBridgeBackground({
+        config: freshCfg,
+        scriptPath: path.resolve(__dirname, '../scripts/telegram.js'),
+      }).catch(() => {})
+    }
+  }
+
   const hasManagerReady = () =>
     Boolean(
       state.managerBot?.token &&
@@ -453,11 +474,7 @@ module.exports = (host) => {
           username: finalUser,
           token: p.token,
         })
-        await ensureTelegramDaemonReady({
-          conn,
-          telegramConfigPath: cfgPath,
-          forceRestart: true,
-        }).catch(() => {})
+        await reloadTelegramServices({ cfgPath, cfg })
         state.waitingManaged = null
         state.mintLink = null
         refresh()
@@ -590,6 +607,10 @@ module.exports = (host) => {
     saveTelegramConfig({ configPath: cfgPath, data: { ...raw, bots: list } })
     state.form = null
     host.exitEditMode?.()
+    reloadTelegramServices({ cfgPath, cfg }).then(() => {
+      refresh()
+      host.redraw()
+    })
     refresh()
     host.notify(`Enabled Telegram for agent '${res.bot.agent}'`, 'ok')
   }
@@ -676,6 +697,10 @@ module.exports = (host) => {
     )
     saveTelegramConfig({ configPath: cfgPath, data: { ...raw, bots: list } })
     state.navIndex = Math.max(0, state.navIndex - 1)
+    reloadTelegramServices({ cfgPath, cfg }).then(() => {
+      refresh()
+      host.redraw()
+    })
     refresh()
     host.notify(`Removed Telegram access for '${bot.agent || bot.id}'`, 'warn')
   }
