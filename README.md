@@ -17,7 +17,21 @@
 
 ---
 
-## Quick Start
+## Quick Start (with an Existing Agent)
+
+Already using Pi, Claude Code, Codex, or another coding agent? Copy and paste this prompt into your agent to have it install and configure Pi Agents (`page`) interactively for you:
+
+```text
+Install and configure @sullux/page (Pi Agents) for me:
+1. Check if `page` is installed (`command -v page`); if not, install it globally with `npm install -g @sullux/page`.
+2. Install the bundled `page` skill (`npx skills add Sullux/pi-agents --skill page` or `page skills add page -g`) and read its SKILL.md, INSTALL.md, and SETUP.md completely.
+3. Walk me through creating or selecting a profile (`page profiles add ...`), creating my first agent(s) with distinct slugs, given names, and descriptions (`page agents add ...`), and optionally enabling groups or bundled skills (`email`, `telegram`, `rooms`, `events`, `memory`, `timer`, `coordinate`).
+4. Verify setup with `page agents list` and show me how to open `page tui` or send my first prompt.
+```
+
+---
+
+## Quick Start (Manual CLI)
 
 ### 1. Installation
 

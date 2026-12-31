@@ -337,13 +337,52 @@ const handleAgentEntity = async ({
       `Context Roots: ${formatValue(resolved.contextRoots)}`,
       `Instructions: ${formatValue(resolved.instructions)}`,
       `Compaction: thresholdTokens=${formatValue(resolved.compaction?.thresholdTokens)}, maxContextTokens=${formatValue(resolved.compaction?.maxContextTokens)}, thresholdPercent=${formatValue(resolved.compaction?.thresholdPercent)}, mode=${formatValue(resolved.compaction?.explicitMode)}`,
-      `State: ${session ? (bridge?.busy ? `busy (${bridge.activeOp})` : 'idle') : 'stopped'}${session ? ` (pid: ${session.pid})` : ''}`,
+      `State: ${resolved.enabled === false ? 'disabled' : !session ? 'asleep' : bridge?.busy || (bridge?.queueDepth ?? 0) > 0 ? `active (${bridge?.activeOp || 'queued'})` : 'awake'}${session ? ` (pid: ${session.pid})` : ''}`,
     ]
     if (showLineage) {
       lines.push(renderLineage(settingsRes.provenance))
     }
     stdout(lines.join('\n'))
     return 0
+  }
+
+  if (verb === 'enable' || verb === 'disable') {
+    const nextEnabled = verb === 'enable'
+    try {
+      const merged = loader.mergeAgentSettings(agentId, {
+        enabled: nextEnabled,
+      })
+      let stoppedPid = null
+      if (!nextEnabled && tracker) {
+        const stopped = tracker.stopSession(agentId)
+        if (stopped?.ok) stoppedPid = stopped.pid
+      }
+      if (flags.json) {
+        stdout(
+          JSON.stringify(
+            {
+              ok: true,
+              agent: slug,
+              enabled: nextEnabled,
+              stoppedPid,
+              filePath: merged.filePath,
+            },
+            null,
+            2,
+          ),
+        )
+        return 0
+      }
+      stdout(
+        nextEnabled
+          ? `Enabled agent '${slug}' (wake-on-message active).`
+          : `Disabled agent '${slug}'${stoppedPid ? ` (stopped pid ${stoppedPid})` : ''}.`,
+      )
+      return 0
+    } catch (err) {
+      stderr(`Error: ${err.message}`)
+      return 1
+    }
   }
 
   if (verb === 'set') {

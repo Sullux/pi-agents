@@ -1,5 +1,7 @@
 const { execSync } = require('node:child_process')
 const os = require('node:os')
+const path = require('node:path')
+const { ensureSkillBinsInPath } = require('../services/env')
 const { parseArgs } = require('./parseArgs')
 const { parseNounPath } = require('./nounParser')
 const { printHelp } = require('./help')
@@ -33,6 +35,7 @@ const {
   handleContextEntity,
   handleContextSessionVerb,
 } = require('./contexts')
+const { handleServicesCommand } = require('./services')
 const {
   handleSkillsCollection,
   handleSkillEntity,
@@ -57,6 +60,10 @@ const Cli = ({
   stderr = console.error,
 } = {}) => {
   const run = async (argv = process.argv.slice(2)) => {
+    ensureSkillBinsInPath({
+      repoRoot: repoRoot || path.resolve(__dirname, '../..'),
+      env,
+    })
     const { command, positionals, flags } = parseArgs(argv)
     const noun = parseNounPath(command)
 
@@ -197,6 +204,20 @@ const Cli = ({
       })
     }
 
+    if (noun.kind === 'services' || noun.kind === 'service') {
+      return handleServicesCommand({
+        verb,
+        serviceId: noun.serviceId || null,
+        args,
+        flags,
+        loader,
+        homeDir,
+        ...(repoRoot ? { repoRoot } : {}),
+        stdout,
+        stderr,
+      })
+    }
+
     if (noun.kind === 'skills') {
       return handleSkillsCollection({
         verb,
@@ -280,7 +301,9 @@ const Cli = ({
           flags,
           loader,
           contextManager,
+          tracker,
           agentsRoot: loader.agentsRoot,
+          startImpl,
           clientFactory: controlClientFactory,
           env,
           stdout,

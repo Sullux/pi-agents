@@ -12,11 +12,14 @@ const {
 } = require('./template')
 const { GroupStore } = require('../groups/store')
 const { normalizeBool } = require('./peers')
+const { DEFAULT_IDLE_TIMEOUT, parseIdleTimeoutMs } = require('./duration')
 
 const SCALAR_FIELDS = [
   'name',
   'description',
   'discoverable',
+  'enabled',
+  'idleTimeout',
   'template',
   'model',
   'thinking',
@@ -55,6 +58,12 @@ const normalizeCliFlags = (flags = {}) => {
   }
   if (flags.discoverable !== undefined) {
     out.discoverable = normalizeBool(flags.discoverable, true)
+  }
+  if (flags.enabled !== undefined) {
+    out.enabled = normalizeBool(flags.enabled, true)
+  }
+  if (flags['idle-timeout'] !== undefined) {
+    out.idleTimeout = String(flags['idle-timeout'])
   }
   if (flags.template) out.template = String(flags.template)
   if (flags.model) out.model = String(flags.model)
@@ -197,6 +206,8 @@ const SettingsResolver = ({
       name: agentLoaded?.name || agentName || null,
       description: null,
       discoverable: true,
+      enabled: true,
+      idleTimeout: DEFAULT_IDLE_TIMEOUT,
       template: templateRef || null,
       model: sys.defaultModel,
       thinking: sys.defaultThinking,
@@ -454,6 +465,14 @@ const SettingsResolver = ({
         })
       }
     }
+
+    resolved.discoverable = normalizeBool(resolved.discoverable, true)
+    resolved.enabled = normalizeBool(resolved.enabled, true)
+    resolved.idleTimeout =
+      resolved.idleTimeout === false || resolved.idleTimeout === 0
+        ? 'off'
+        : resolved.idleTimeout || DEFAULT_IDLE_TIMEOUT
+    resolved.idleTimeoutMs = parseIdleTimeoutMs(resolved.idleTimeout)
 
     return {
       resolved,

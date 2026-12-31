@@ -6,6 +6,7 @@ const { buildGroupEditorItems } = require('./catalog')
 const { renderGroupsList } = require('./listView')
 const { GroupEditorMutations } = require('./editorForms')
 const { renderGroupEditor } = require('./editorView')
+const { getPropertyMeta } = require('../../propertyRegistry')
 
 const GroupsBuiltinPlugin =
   ({ state, loader, runtime, homeDir, repoRoot, fs = defaultFs } = {}) =>
@@ -592,6 +593,14 @@ const GroupsBuiltinPlugin =
           if (stroke === 'space' || stroke === 'enter') {
             activateEditorItem(editingGroup, cur, {
               isSpace: stroke === 'space',
+            })
+            return true
+          }
+          if (stroke === '?' && cur?.key && host.openPropertyHelp) {
+            const meta = getPropertyMeta(cur.key, { label: cur.label })
+            host.openPropertyHelp({
+              ...meta,
+              currentValue: cur.value || '(unset)',
             })
             return true
           }

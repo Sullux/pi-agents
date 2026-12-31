@@ -1,4 +1,5 @@
 const { toSlug } = require('../lib/config')
+const { formatManagedBotUsername } = require('../lib/onboarding')
 const {
   parseFieldState,
   serializeFieldState,
@@ -7,20 +8,30 @@ const {
 
 const TOPIC_MODES = ['off', 'lazy', 'always']
 
-const FORM_FIELDS = [
-  {
-    key: 'id',
-    label: 'Bot ID',
-    kind: 'text',
-    placeholder: 'slug e.g. aria (or blank to use agent)',
-  },
+const GUIDED_FIELDS = [
   { key: 'agent', label: 'Agent', kind: 'cycleAgent' },
   {
+    key: 'username',
+    label: 'Telegram User',
+    kind: 'text',
+    placeholder: '5–32 chars [a-z0-9_] ending in _bot',
+  },
+]
+
+const FORM_FIELDS = [
+  { key: 'agent', label: 'Agent', kind: 'cycleAgent' },
+  {
+    key: 'id',
+    label: 'Handle ID',
+    kind: 'text',
+    placeholder: 'optional — defaults to agent slug',
+  },
+  {
     key: 'token',
-    label: 'Bot Token',
+    label: 'Token',
     kind: 'password',
     allowEnv: true,
-    placeholder: 'from @BotFather (Ctrl+E for env)',
+    placeholder: 'from @BotFather or [w] Create Handle (Ctrl+E for env)',
   },
   {
     key: 'allowedUserIds',
@@ -149,7 +160,7 @@ const buildBotPayload = (form) => {
   const agent = form.agent || 'default'
   const rawId = String(form.id?.value || '').trim() || agent
   const id = toSlug(rawId) || rawId
-  if (!id) return { error: 'Bot ID is required.' }
+  if (!id) return { error: 'Handle ID or agent is required.' }
 
   const allowedUserIds = String(form.allowedUserIds?.value || '')
     .split(',')
@@ -192,7 +203,7 @@ const renderBotForm = ({
       inner: [
         {
           type: 'text',
-          text: ` ${form.isNew ? 'Add Telegram Agent' : `Edit Agent: ${form.origId}`}`,
+          text: ` ${form.isNew ? 'Enable Telegram for Agent' : `Edit Telegram Access: ${form.agent || form.origId}`}`,
           fg: '#7aa2f7',
           bold: true,
           width: 'fill',
@@ -264,7 +275,7 @@ const renderBotForm = ({
               inner: [
                 {
                   type: 'text',
-                  text: '  [Enter: Save Agent] ',
+                  text: '  [Enter: Save] ',
                   fg: '#9ece6a',
                   bold: true,
                   onClick: (_ctx, ev) => {
@@ -312,7 +323,7 @@ const renderSetupForm = ({
       inner: [
         {
           type: 'text',
-          text: ' Telegram Setup (Manager Bot & Rooms Supergroup)',
+          text: ' Telegram Setup (Manager Account & Rooms Supergroup)',
           fg: '#bb9af7',
           bold: true,
           width: 'fill',
@@ -393,10 +404,275 @@ const renderSetupForm = ({
   ],
 })
 
+const createGuidedAddForm = ({ scope = null, agentChoices = [] } = {}) => {
+  const agent = scope?.agent?.slug || agentChoices[0] || 'default'
+  return {
+    fieldIdx: 0,
+    agent,
+    username: parseFieldState(formatManagedBotUsername({ agent })),
+    usernameEdited: false,
+    error: null,
+  }
+}
+
+const renderGuidedAddForm = ({
+  form,
+  onSelectField,
+  onSubmit,
+  onManualToken,
+  onCancel,
+}) => ({
+  type: 'layout',
+  direction: 'vertical',
+  height: 'fill',
+  inner: [
+    {
+      type: 'layout',
+      direction: 'horizontal',
+      height: 1,
+      bg: '#1f2335',
+      inner: [
+        {
+          type: 'text',
+          text: ' Add Agent to Telegram',
+          fg: '#7aa2f7',
+          bold: true,
+          width: 'fill',
+        },
+        {
+          type: 'text',
+          text: '[←/→:agent] [Tab:field] [Enter:create] [Ctrl+T:manual token] [Esc:cancel] ',
+          fg: '#565f89',
+        },
+      ],
+    },
+    {
+      type: 'scroll',
+      id: 'tgGuidedScroll',
+      height: 'fill',
+      inner: [
+        {
+          type: 'layout',
+          direction: 'vertical',
+          padding: [1, 1, 1, 1],
+          inner: [
+            {
+              type: 'text',
+              text: '  Choose an agent and its Telegram handle (@username_bot).',
+              fg: '#a9b1d6',
+            },
+            {
+              type: 'text',
+              text: '  Press Enter to send a 1-tap creation prompt to your Telegram app.',
+              fg: '#565f89',
+            },
+            { type: 'text', text: '', height: 1 },
+            ...GUIDED_FIELDS.map((f, idx) => {
+              const active = idx === form.fieldIdx
+              if (f.kind === 'text') {
+                return renderEnvInputRow({
+                  field: f,
+                  fieldState: form[f.key],
+                  inputId: `tgGuided_${f.key}`,
+                  active,
+                  onSelect: () => onSelectField(idx),
+                  onChange: (value) => {
+                    form[f.key].value = value
+                    form.usernameEdited = true
+                    form.error = null
+                  },
+                  onToggleMode: () => {},
+                  onSubmit,
+                })
+              }
+              return {
+                type: 'layout',
+                direction: 'horizontal',
+                height: 1,
+                bg: active ? '#24283b' : undefined,
+                onClick: (_ctx, ev) => {
+                  ev?.stopPropagation?.()
+                  onSelectField(idx)
+                },
+                inner: [
+                  {
+                    type: 'text',
+                    text: `${active ? '▸ ' : '  '}${f.label.padEnd(14)} `,
+                    fg: active ? '#7aa2f7' : '#c0caf5',
+                    bold: active,
+                  },
+                  {
+                    type: 'text',
+                    text: `< ${form[f.key] || '?'} >`,
+                    fg: '#7dcfff',
+                    width: 'fill',
+                  },
+                ],
+              }
+            }),
+            { type: 'text', text: '', height: 1 },
+            {
+              type: 'layout',
+              direction: 'horizontal',
+              height: 1,
+              inner: [
+                {
+                  type: 'text',
+                  text: '  [Enter: Create in Telegram] ',
+                  fg: '#9ece6a',
+                  bold: true,
+                  onClick: (_ctx, ev) => {
+                    ev?.stopPropagation?.()
+                    onSubmit()
+                  },
+                },
+                {
+                  type: 'text',
+                  text: '  [Ctrl+T: Enter Token Manually] ',
+                  fg: '#bb9af7',
+                  onClick: (_ctx, ev) => {
+                    ev?.stopPropagation?.()
+                    onManualToken()
+                  },
+                },
+                {
+                  type: 'text',
+                  text: '  [Esc: Cancel]',
+                  fg: '#565f89',
+                  onClick: (_ctx, ev) => {
+                    ev?.stopPropagation?.()
+                    onCancel()
+                  },
+                },
+              ],
+            },
+            ...(form.error
+              ? [
+                  { type: 'text', text: '', height: 1 },
+                  { type: 'text', text: `  ${form.error}`, fg: '#f7768e' },
+                ]
+              : []),
+          ],
+        },
+      ],
+    },
+  ],
+})
+
+const renderWaitingManaged = ({ waiting, onManualToken, onCancel }) => ({
+  type: 'layout',
+  direction: 'vertical',
+  height: 'fill',
+  inner: [
+    {
+      type: 'layout',
+      direction: 'horizontal',
+      height: 1,
+      bg: '#1f2335',
+      inner: [
+        {
+          type: 'text',
+          text: ` Confirm @${waiting.username} in Telegram`,
+          fg: '#e0af68',
+          bold: true,
+          width: 'fill',
+        },
+        {
+          type: 'text',
+          text: '[t: Enter Token Manually] [Esc: Cancel] ',
+          fg: '#565f89',
+        },
+      ],
+    },
+    {
+      type: 'layout',
+      direction: 'vertical',
+      padding: [1, 1, 1, 1],
+      inner: [
+        {
+          type: 'text',
+          text: `  ▸ Waiting for Telegram confirmation for agent '${waiting.agent}' (@${waiting.username})...`,
+          fg: '#e0af68',
+          bold: true,
+        },
+        { type: 'text', text: '', height: 1 },
+        {
+          type: 'text',
+          text: `  1. Open your chat with @${waiting.managerUsername || 'your Manager Account'} in Telegram.`,
+          fg: '#c0caf5',
+        },
+        {
+          type: 'text',
+          text: '  2. Tap the Create button and confirm the account in Telegram.',
+          fg: '#c0caf5',
+        },
+        {
+          type: 'text',
+          text: '     Once confirmed, this screen will link the agent automatically.',
+          fg: '#565f89',
+        },
+        { type: 'text', text: '', height: 1 },
+        {
+          type: 'text',
+          text: '  If Telegram does not prompt you to approve the handle, paste this link into your browser instead:',
+          fg: '#a9b1d6',
+          wrap: true,
+        },
+        {
+          type: 'text',
+          text: `  ${waiting.deepLink}`,
+          fg: '#7dcfff',
+          wrap: true,
+        },
+        ...(waiting.error
+          ? [
+              { type: 'text', text: '', height: 1 },
+              {
+                type: 'text',
+                text: `  Error: ${waiting.error}`,
+                fg: '#f7768e',
+              },
+            ]
+          : []),
+        { type: 'text', text: '', height: 1 },
+        {
+          type: 'layout',
+          direction: 'horizontal',
+          height: 1,
+          inner: [
+            {
+              type: 'text',
+              text: '  [t: Enter Token Manually] ',
+              fg: '#bb9af7',
+              onClick: (_ctx, ev) => {
+                ev?.stopPropagation?.()
+                onManualToken()
+              },
+            },
+            {
+              type: 'text',
+              text: '  [Esc: Cancel]',
+              fg: '#565f89',
+              onClick: (_ctx, ev) => {
+                ev?.stopPropagation?.()
+                onCancel()
+              },
+            },
+          ],
+        },
+      ],
+    },
+  ],
+})
+
 module.exports = {
   TOPIC_MODES,
+  GUIDED_FIELDS,
   FORM_FIELDS,
   SETUP_FIELDS,
+  createGuidedAddForm,
+  renderGuidedAddForm,
+  renderWaitingManaged,
   createBotForm,
   buildBotPayload,
   renderBotForm,

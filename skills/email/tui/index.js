@@ -209,6 +209,55 @@ module.exports = (host) => {
     host.notify(`Removed email account '${acct.id}'`, 'warn')
   }
 
+  const hasEnabledEmailHook = (eventsHome) => {
+    if (!eventsHome) return false
+    const checkRule = (h) =>
+      h && h.enabled !== false && String(h.type || '').startsWith('email.')
+    const subsPath = path.join(eventsHome, 'subscriptions.yaml')
+    if (fs.existsSync(subsPath)) {
+      try {
+        const parsed = YAML.parse(fs.readFileSync(subsPath, 'utf8'))
+        if (
+          Array.isArray(parsed?.subscriptions) &&
+          parsed.subscriptions.some(checkRule)
+        ) {
+          return true
+        }
+      } catch {}
+    }
+    const hooksDir = path.join(eventsHome, 'hooks')
+    if (fs.existsSync(hooksDir)) {
+      try {
+        for (const f of fs.readdirSync(hooksDir)) {
+          if (!/\.ya?ml$/i.test(f)) continue
+          try {
+            const h = YAML.parse(
+              fs.readFileSync(path.join(hooksDir, f), 'utf8'),
+            )
+            if (checkRule(h)) return true
+          } catch {}
+        }
+      } catch {}
+    }
+    return false
+  }
+
+  const getPrereqBanner = () => {
+    const eventsDir = host.profileRoot
+      ? path.join(host.profileRoot, '.page', 'events')
+      : null
+    const conn = resolveEventsEndpoint({ eventsDir })
+    const daemonUp = Boolean(conn?.socketPath && fs.existsSync(conn.socketPath))
+    const hasEmailHook = hasEnabledEmailHook(conn?.eventsHome || eventsDir)
+    const issues = []
+    if (!daemonUp) issues.push('Events Daemon stopped')
+    if (state.accounts.length > 0 && !hasEmailHook) {
+      issues.push('No email hooks routing mail')
+    }
+    if (!issues.length) return null
+    return `⚠ ${issues.join(' · ')} — start via Overview [s] or add Email preset in Events [g e]`
+  }
+
   return {
     id: 'email',
     name: 'Email',
@@ -332,6 +381,20 @@ module.exports = (host) => {
               },
             ],
           },
+          ...(() => {
+            const warn = isProfile ? getPrereqBanner() : null
+            return warn
+              ? [
+                  {
+                    type: 'text',
+                    text: ` ${warn}`,
+                    fg: '#e0af68',
+                    bg: '#24283b',
+                    height: 1,
+                  },
+                ]
+              : []
+          })(),
           {
             type: 'scroll',
             id: 'emailMainScroll',

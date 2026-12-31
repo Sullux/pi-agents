@@ -8,9 +8,18 @@ const {
   stopBridge,
 } = require('../lib/bridgeRunner')
 const {
+  createEventsClient,
+  ensureTelegramDaemonReady,
+  resolveEventsEndpoint,
+} = require('../lib/eventsBridge')
+const {
   TOPIC_MODES,
+  GUIDED_FIELDS,
   FORM_FIELDS,
   SETUP_FIELDS,
+  createGuidedAddForm,
+  renderGuidedAddForm,
+  renderWaitingManaged,
   createBotForm,
   buildBotPayload,
   renderBotForm,
@@ -20,11 +29,15 @@ const {
 } = require('./form')
 const {
   buildNewBotDeepLink,
+  formatManagedBotUsername,
   generatePairingCode,
+  persistManagedBot,
   persistPairedUserId,
   pollForPairingCode,
+  recordPendingManagedBot,
   sendManagedBotPromptButton,
   telegramJsonCall,
+  validateTelegramBotUsername,
 } = require('../lib/onboarding')
 const { buildChecklistItems, renderTelegramMain } = require('./view')
 
@@ -40,11 +53,22 @@ module.exports = (host) => {
     defaultAllowedUserIds: [],
     topics: [],
     bridge: { running: false, pid: null },
+    daemonRunning: false,
     navIndex: 0,
+    guidedForm: null,
+    waitingManaged: null,
     form: null,
     setupForm: null,
     pairing: null,
     mintLink: null,
+  }
+  let managedSub = null
+
+  const closeManagedSub = () => {
+    try {
+      managedSub?.close?.()
+    } catch {}
+    managedSub = null
   }
 
   const getConfigPath = () =>
@@ -84,10 +108,15 @@ module.exports = (host) => {
         ? cfg.defaultAllowedUserIds
         : []
       state.bridge = bridgeStatus({ config: cfg })
+      const evSock = host.profileRoot
+        ? path.join(host.profileRoot, '.page', 'events', 'events.sock')
+        : null
+      state.daemonRunning = Boolean(evSock && fs.existsSync(evSock))
     } catch {
       state.bots = []
       state.rawBots = []
       state.bridge = { running: false, pid: null }
+      state.daemonRunning = false
     }
 
     try {
@@ -100,7 +129,7 @@ module.exports = (host) => {
         const row = synced.find((r) => r.bot_id === b.id)
         return {
           ...b,
-          username: row?.username || null,
+          username: row?.username || b.username || null,
           topicsEnabled: Boolean(row?.has_topics_enabled),
         }
       })
@@ -226,7 +255,7 @@ module.exports = (host) => {
     const bot = state.managerBot || state.bots[0] || null
     if (!bot?.token) {
       host.notify(
-        'Configure a Manager Bot [o] or Agent [n] with a token first',
+        'Configure a Manager Account [o] or enable an agent [n] with a token first',
         'warn',
       )
       return
@@ -285,40 +314,246 @@ module.exports = (host) => {
       })
   }
 
-  const mintViaManager = async (agentSlug) => {
-    const mgr = state.managerBot
-    if (!mgr?.token || !mgr?.username) {
-      host.notify('Configure Manager Bot in [o] Setup first', 'warn')
+  const hasManagerReady = () =>
+    Boolean(
+      state.managerBot?.token &&
+      (state.defaultAllowedUserIds.length > 0 ||
+        state.managerBot?.allowedUserIds?.length > 0),
+    )
+
+  const syncGuidedFocus = () => {
+    if (!state.guidedForm) return
+    const f = GUIDED_FIELDS[state.guidedForm.fieldIdx]
+    const inputId = f.kind === 'text' ? `tgGuided_${f.key}` : 'mainPane'
+    host.enterEditMode?.(inputId, {
+      onCancel: () => {
+        state.guidedForm = null
+      },
+      onKey: handleGuidedKey,
+    })
+  }
+
+  const switchToManualFromGuided = (scope = null) => {
+    const gf = state.guidedForm || state.waitingManaged
+    closeManagedSub()
+    state.guidedForm = null
+    state.waitingManaged = null
+    openBotForm(
+      null,
+      gf?.agent ? { ...(scope || {}), agent: { slug: gf.agent } } : scope,
+    )
+  }
+
+  const submitGuidedAdd = async () => {
+    const gf = state.guidedForm
+    if (!gf) return
+    const check = validateTelegramBotUsername(gf.username?.value)
+    if (!check.ok) {
+      gf.error = check.error
+      host.redraw()
       return
     }
-    const slug = agentSlug || getAgentChoices()[0] || 'agent'
-    const suggestedUsername = `${slug}_${mgr.username.replace(/_bot$/i, '')}_bot`
-    const deepLink = buildNewBotDeepLink({
-      managerUsername: mgr.username,
-      suggestedUsername,
-      suggestedName: slug,
-    })
-    state.mintLink = { agent: slug, suggestedUsername, deepLink }
+    const mgr = { ...state.managerBot }
     const chatId =
-      state.defaultAllowedUserIds[0] || mgr.allowedUserIds?.[0] || null
-    if (chatId) {
+      state.defaultAllowedUserIds[0] || mgr?.allowedUserIds?.[0] || null
+    if (!mgr?.token || !chatId) {
+      gf.error = 'Configure Manager Account and pair your Telegram ID first.'
+      host.redraw()
+      return
+    }
+    if (!mgr.username) {
+      try {
+        const me = await telegramJsonCall({ token: mgr.token, method: 'getMe' })
+        if (me?.username) mgr.username = me.username
+      } catch {}
+    }
+
+    const agentSlug = gf.agent || getAgentChoices()[0] || 'agent'
+    const agentInfo = (host.listAgents?.() || []).find(
+      (a) => a.slug === agentSlug,
+    )
+    const suggestedName = String(agentInfo?.name || agentSlug).slice(0, 64)
+    const suggestedUsername = check.username
+    const { cfgPath, cfg } = readRawCfg()
+    const eventsDir = host.profileRoot
+      ? path.join(host.profileRoot, '.page', 'events')
+      : null
+    const conn = resolveEventsEndpoint({ eventsDir })
+
+    gf.error = null
+    host.notify(`Sending Telegram prompt for @${suggestedUsername}...`, 'info')
+    host.redraw()
+
+    try {
+      recordPendingManagedBot({
+        configPath: cfgPath,
+        agent: agentSlug,
+        botId: agentSlug,
+        suggestedUsername,
+      })
+      await ensureTelegramDaemonReady({
+        conn,
+        telegramConfigPath: cfgPath,
+      })
+      if (!bridgeStatus({ config: cfg }).running) {
+        await startBridgeBackground({
+          config: cfg,
+          scriptPath: path.resolve(__dirname, '../scripts/telegram.js'),
+        }).catch(() => {})
+      }
       await sendManagedBotPromptButton({
         token: mgr.token,
         chatId,
         suggestedUsername,
-        suggestedName: slug,
-      }).catch(() => {})
-      host.notify(
-        `Sent Create Bot button for @${suggestedUsername} to Telegram`,
-        'ok',
-      )
-    } else {
-      host.notify(
-        `Mint link ready for @${suggestedUsername} (pair [p] first for 1-tap button)`,
-        'info',
-      )
+        suggestedName,
+      })
+    } catch (err) {
+      gf.error = err.message || 'Failed to send Telegram prompt'
+      host.redraw()
+      return
     }
+
+    const deepLink = buildNewBotDeepLink({
+      managerUsername: mgr.username,
+      suggestedUsername,
+      suggestedName,
+    })
+
+    state.guidedForm = null
+    host.exitEditMode?.()
+    state.waitingManaged = {
+      agent: agentSlug,
+      username: suggestedUsername,
+      managerUsername: mgr.username,
+      deepLink,
+      error: null,
+    }
+    state.mintLink = { agent: agentSlug, suggestedUsername, deepLink }
+
+    closeManagedSub()
+    const eventsClient = createEventsClient(conn)
+    const sinceTs = Date.now() - 10000
+    const handleManagedEvt = async (evt) => {
+      const p = evt?.payload || {}
+      if (p.error && !p.token) {
+        if (state.waitingManaged) {
+          state.waitingManaged.error = p.error
+          host.redraw()
+        }
+        return
+      }
+      if (!p.token) return
+      closeManagedSub()
+      const finalUser = p.username || suggestedUsername
+      try {
+        persistManagedBot({
+          configPath: cfgPath,
+          botId: agentSlug,
+          agent: agentSlug,
+          username: finalUser,
+          token: p.token,
+        })
+        await ensureTelegramDaemonReady({
+          conn,
+          telegramConfigPath: cfgPath,
+          forceRestart: true,
+        }).catch(() => {})
+        state.waitingManaged = null
+        state.mintLink = null
+        refresh()
+        host.notify(`Telegram enabled for '${agentSlug}' (@${finalUser})`, 'ok')
+      } catch (err) {
+        if (state.waitingManaged) {
+          state.waitingManaged.error = err.message
+        }
+        host.notify(err.message || 'Failed to save Telegram handle', 'error')
+      }
+      host.redraw()
+    }
+    managedSub = eventsClient.subscribe({
+      id: `tui-managed-${Date.now()}`,
+      predicate: { '.type': 'telegram.managed_bot.updated' },
+      from: sinceTs,
+      onEvent: handleManagedEvt,
+      onError: () => {},
+    })
+
+    host.notify(
+      `Confirm @${suggestedUsername} in Telegram to finish setup`,
+      'info',
+    )
     host.redraw()
+  }
+
+  const handleGuidedKey = (stroke) => {
+    const gf = state.guidedForm
+    if (!gf) return false
+    const f = GUIDED_FIELDS[gf.fieldIdx]
+    if (stroke === 'tab' || stroke === 'down') {
+      gf.fieldIdx = (gf.fieldIdx + 1) % GUIDED_FIELDS.length
+      syncGuidedFocus()
+      return true
+    }
+    if (stroke === 'shift+tab' || stroke === 'up') {
+      gf.fieldIdx =
+        (gf.fieldIdx - 1 + GUIDED_FIELDS.length) % GUIDED_FIELDS.length
+      syncGuidedFocus()
+      return true
+    }
+    if (stroke === 'ctrl+t') {
+      switchToManualFromGuided(host.getScope?.())
+      return true
+    }
+    if (f.kind === 'cycleAgent') {
+      const choices = getAgentChoices()
+      const idx = Math.max(0, choices.indexOf(gf.agent))
+      if (stroke === 'right' || stroke === 'space' || stroke === 'l') {
+        gf.agent = choices[(idx + 1) % choices.length]
+        if (!gf.usernameEdited) {
+          gf.username.value = formatManagedBotUsername({ agent: gf.agent })
+        }
+        gf.error = null
+        return true
+      }
+      if (stroke === 'left' || stroke === 'h') {
+        gf.agent = choices[(idx - 1 + choices.length) % choices.length]
+        if (!gf.usernameEdited) {
+          gf.username.value = formatManagedBotUsername({ agent: gf.agent })
+        }
+        gf.error = null
+        return true
+      }
+    }
+    if (stroke === 'enter') {
+      submitGuidedAdd()
+      return true
+    }
+    return false
+  }
+
+  const openAddAgent = (scope = null) => {
+    if (hasManagerReady()) {
+      state.guidedForm = createGuidedAddForm({
+        scope,
+        agentChoices: getAgentChoices(),
+      })
+      syncGuidedFocus()
+      return
+    }
+    openBotForm(null, scope)
+  }
+
+  const mintViaManager = async (agentSlug) => {
+    const mgr = state.managerBot
+    if (!mgr?.token || !mgr?.username) {
+      host.notify('Configure Manager Account in [o] Setup first', 'warn')
+      return
+    }
+    openAddAgent(
+      agentSlug
+        ? { level: 'agent', agent: { slug: agentSlug } }
+        : host.getScope?.(),
+    )
   }
 
   const syncFormFocus = () => {
@@ -356,7 +591,7 @@ module.exports = (host) => {
     state.form = null
     host.exitEditMode?.()
     refresh()
-    host.notify(`Saved Telegram agent '${res.bot.agent}'`, 'ok')
+    host.notify(`Enabled Telegram for agent '${res.bot.agent}'`, 'ok')
   }
 
   const handleFormKey = (stroke) => {
@@ -431,7 +666,7 @@ module.exports = (host) => {
       return
     }
     const ok = await host.confirm(
-      `Remove Telegram agent '${bot.agent || bot.id}' from config.yaml?`,
+      `Remove Telegram access for '${bot.agent || bot.id}' from config.yaml?`,
     )
     if (!ok) return
     const { cfgPath, cfg } = readRawCfg()
@@ -442,23 +677,36 @@ module.exports = (host) => {
     saveTelegramConfig({ configPath: cfgPath, data: { ...raw, bots: list } })
     state.navIndex = Math.max(0, state.navIndex - 1)
     refresh()
-    host.notify(`Removed Telegram agent '${bot.agent || bot.id}'`, 'warn')
+    host.notify(`Removed Telegram access for '${bot.agent || bot.id}'`, 'warn')
   }
 
   const toggleBridge = async () => {
     const { cfg } = readRawCfg()
     const st = bridgeStatus({ config: cfg })
-    if (st.running) {
-      await stopBridge({ config: cfg })
-      host.notify('Telegram bridge stopped', 'warn')
-    } else {
-      await startBridgeBackground({
-        config: cfg,
-        scriptPath: path.resolve(__dirname, '../scripts/telegram.js'),
-      })
-      host.notify('Telegram bridge started', 'ok')
+    host.notify(
+      st.running
+        ? 'Stopping Telegram bridge...'
+        : 'Starting Telegram bridge...',
+      'info',
+    )
+    host.redraw()
+    try {
+      if (st.running) {
+        await stopBridge({ config: cfg })
+        host.notify('Telegram bridge stopped', 'warn')
+      } else {
+        await startBridgeBackground({
+          config: cfg,
+          scriptPath: path.resolve(__dirname, '../scripts/telegram.js'),
+        })
+        host.notify('Telegram bridge started', 'ok')
+      }
+    } catch (err) {
+      host.notify(err.message || 'Telegram bridge action failed', 'error')
+    } finally {
+      refresh()
+      host.redraw()
     }
-    refresh()
   }
 
   const openEditor = () => {
@@ -475,7 +723,7 @@ module.exports = (host) => {
     if (item.kind === 'manager') return openSetupForm(0)
     if (item.kind === 'pairing') return startPairing()
     if (item.kind === 'supergroup') return openSetupForm(2)
-    if (item.kind === 'agentsHeader') return openBotForm(null, scope)
+    if (item.kind === 'agentsHeader') return openAddAgent(scope)
     if (item.kind === 'agent') return openBotForm(item.bot, scope)
     if (item.kind === 'topic') {
       const t = item.topic
@@ -514,7 +762,10 @@ module.exports = (host) => {
 
     onMount: () => refresh(),
     onScopeChange: () => {
+      closeManagedSub()
       state.navIndex = 0
+      state.guidedForm = null
+      state.waitingManaged = null
       state.form = null
       state.setupForm = null
       refresh()
@@ -590,6 +841,32 @@ module.exports = (host) => {
           },
         })
       }
+      if (state.waitingManaged) {
+        return renderWaitingManaged({
+          waiting: state.waitingManaged,
+          onManualToken: () => switchToManualFromGuided(scope),
+          onCancel: () => {
+            closeManagedSub()
+            state.waitingManaged = null
+            host.redraw()
+          },
+        })
+      }
+      if (state.guidedForm) {
+        return renderGuidedAddForm({
+          form: state.guidedForm,
+          onSelectField: (idx) => {
+            state.guidedForm.fieldIdx = idx
+            syncGuidedFocus()
+          },
+          onSubmit: submitGuidedAdd,
+          onManualToken: () => switchToManualFromGuided(scope),
+          onCancel: () => {
+            state.guidedForm = null
+            host.exitEditMode?.()
+          },
+        })
+      }
       if (state.form) {
         return renderBotForm({
           form: state.form,
@@ -624,7 +901,7 @@ module.exports = (host) => {
         },
         onActivateItem: (item) => activateItem(item, scope),
         onToggleBridge: () => toggleBridge(),
-        onMint: () => mintViaManager(scope?.agent?.slug),
+        onMint: () => openAddAgent(scope),
         onOpenEditor: () => openEditor(),
         onEditBot: (bot) => openBotForm(bot, scope),
         onDeleteBot: (bot) => removeBot(bot),
@@ -632,11 +909,28 @@ module.exports = (host) => {
     },
 
     onKey: (stroke, _ev, scope) => {
-      if ((state.form || state.setupForm) && stroke === 'escape') {
+      if (
+        (state.form || state.setupForm || state.guidedForm) &&
+        stroke === 'escape'
+      ) {
         state.form = null
         state.setupForm = null
+        state.guidedForm = null
         host.exitEditMode?.()
         return true
+      }
+      if (state.waitingManaged) {
+        if (stroke === 'escape') {
+          closeManagedSub()
+          state.waitingManaged = null
+          host.notify('Cancelled Telegram setup', 'info')
+          return true
+        }
+        if (stroke === 't' || stroke === 'ctrl+t') {
+          switchToManualFromGuided(scope)
+          return true
+        }
+        return false
       }
       if (state.pairing && stroke === 'escape') {
         state.pairing = null
@@ -656,7 +950,7 @@ module.exports = (host) => {
         return true
       }
       if (stroke === 'n') {
-        openBotForm(null, scope)
+        openAddAgent(scope)
         return true
       }
       const topics = scopedTopics(scope)
@@ -717,10 +1011,10 @@ module.exports = (host) => {
       },
       {
         id: 'telegram.bot.add',
-        title: 'Telegram: Add Agent',
+        title: 'Telegram: Add Agent to Telegram',
         keyContext: 'plugin:telegram',
         defaultKey: 'n',
-        run: () => openBotForm(null, host.getScope()),
+        run: () => openAddAgent(host.getScope()),
       },
       {
         id: 'telegram.bot.edit',

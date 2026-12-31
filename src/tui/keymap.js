@@ -2,7 +2,7 @@ const { computeScope } = require('./state')
 const { isPluginRelevant } = require('./plugins')
 const { readClipboardText } = require('./clipboard')
 const { buildScopeItems } = require('./panes/agentsPicker')
-const { THINKING_CHOICES } = require('./panes/overlays')
+const { THINKING_CHOICES, cycleChecklistState } = require('./panes/overlays')
 const { buildModelPickerOptions } = require('./panes/modelPicker')
 
 const formatStroke = (payload = {}) => {
@@ -395,6 +395,56 @@ const KeyRouter = ({
       }
       return false
     }
+    if (state.overlay.kind === 'propertyHelp') {
+      if (
+        stroke === '?' ||
+        stroke === '/' ||
+        stroke === 'q' ||
+        stroke === 'enter' ||
+        stroke === 'space'
+      ) {
+        closeOverlay()
+        redraw?.()
+        return true
+      }
+      return true
+    }
+    if (state.overlay.kind === 'checklistPicker') {
+      const ov = state.overlay
+      const items = ov.items || []
+      if (stroke === 'j' || stroke === 'down') {
+        if (items.length) {
+          ov.cursor = Math.min(items.length - 1, (ov.cursor || 0) + 1)
+          getCtx?.()?.ensureVisible?.('checklistScroll', `chk_${ov.cursor}`)
+          redraw?.()
+        }
+        return true
+      }
+      if (stroke === 'k' || stroke === 'up') {
+        if (items.length) {
+          ov.cursor = Math.max(0, (ov.cursor || 0) - 1)
+          getCtx?.()?.ensureVisible?.('checklistScroll', `chk_${ov.cursor}`)
+          redraw?.()
+        }
+        return true
+      }
+      if (stroke === 'space') {
+        if (items.length) {
+          const idx = Math.min(items.length - 1, ov.cursor || 0)
+          ov.items[idx] = cycleChecklistState(ov.items[idx])
+          redraw?.()
+        }
+        return true
+      }
+      if (stroke === 'enter') {
+        const onConfirm = ov.onConfirm
+        const finalItems = ov.items || []
+        closeOverlay()
+        Promise.resolve(onConfirm?.(finalItems)).finally(() => redraw?.())
+        return true
+      }
+      return false
+    }
     if (state.overlay.kind === 'help') {
       if (stroke === '?' || stroke === '/' || stroke === 'q') {
         closeOverlay()
@@ -490,6 +540,10 @@ const KeyRouter = ({
     }
     if (stroke === 'r' && current?.kind === 'agent') {
       runtime.toggleAgentRun(current.agent.slug)
+      return true
+    }
+    if (stroke === 'e' && current?.kind === 'agent') {
+      runtime.toggleAgentEnabled(current.agent.slug)
       return true
     }
     if (stroke === 'x' && current?.kind === 'agent') {
@@ -891,7 +945,15 @@ const KeyRouter = ({
         ev.preventDefault?.()
         ev.stopPropagation?.()
         redraw?.()
+        return
       }
+    }
+
+    if (stroke === '?') {
+      state.overlay = { kind: 'help', returnRing: state.focusRing }
+      ev.preventDefault?.()
+      ev.stopPropagation?.()
+      redraw?.()
     }
   }
 

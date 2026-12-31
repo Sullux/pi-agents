@@ -461,6 +461,277 @@ const renderConfirmOverlay = ({ state, redraw }) => ({
   ],
 })
 
+const renderPropertyHelpOverlay = ({ state, redraw }) => {
+  const ov = state.overlay || {}
+  const meta = ov.meta || {}
+  const close = () => {
+    const returnRing = ov.returnRing
+    state.overlay = null
+    if (returnRing) state.focusRing = returnRing
+    redraw?.()
+  }
+
+  return {
+    type: 'border',
+    id: 'propertyHelpOverlay',
+    focusable: true,
+    ...paneBorderStyle(true, true),
+    bg: THEME.cardBg,
+    width: '72%',
+    height: 15,
+    padding: [1, 1, 1, 1],
+    inner: [
+      {
+        type: 'layout',
+        direction: 'vertical',
+        height: 'fill',
+        inner: [
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            inner: [
+              {
+                type: 'text',
+                text: `${meta.label || meta.key || 'Property'}`,
+                fg: THEME.accent,
+                bold: true,
+                width: 'fill',
+              },
+              {
+                type: 'text',
+                text: '  [Esc / Enter / ?: Close]',
+                fg: THEME.muted,
+                onClick: close,
+              },
+            ],
+          },
+          {
+            type: 'text',
+            text: `Key: ${meta.key || '-'}`,
+            fg: THEME.cyan,
+            margin: [0, 1, 0, 0],
+          },
+          ...(meta.currentValue !== undefined
+            ? [
+                {
+                  type: 'text',
+                  text: `Current: ${meta.currentValue}`,
+                  fg: THEME.green,
+                },
+              ]
+            : []),
+          {
+            type: 'text',
+            wrap: true,
+            text: meta.description || '(no description available)',
+            fg: THEME.fg,
+            margin: [0, 1, 0, 1],
+          },
+          ...(meta.example
+            ? [
+                {
+                  type: 'text',
+                  text: `Example: ${meta.example}`,
+                  fg: THEME.yellow,
+                },
+              ]
+            : []),
+        ],
+      },
+    ],
+  }
+}
+
+const checklistBadge = (item) => {
+  if (item.state === 'inherited')
+    return { text: '[x]', fg: THEME.cyan, tag: '(inherited)' }
+  if (item.state === 'added' || item.state === 'on') {
+    return {
+      text: item.state === 'added' ? '[+]' : '[x]',
+      fg: THEME.green,
+      tag: item.state === 'added' ? '(+added)' : '',
+    }
+  }
+  if (item.state === 'excluded')
+    return { text: '[!]', fg: THEME.red, tag: '(!excluded)' }
+  return { text: '[ ]', fg: THEME.muted, tag: '' }
+}
+
+const cycleChecklistState = (item) => {
+  if (item.inherited) {
+    return {
+      ...item,
+      state: item.state === 'excluded' ? 'inherited' : 'excluded',
+    }
+  }
+  if (item.allowOverride) {
+    return {
+      ...item,
+      state: item.state === 'added' ? 'off' : 'added',
+    }
+  }
+  return {
+    ...item,
+    state: item.state === 'on' ? 'off' : 'on',
+  }
+}
+
+const renderChecklistPickerOverlay = ({ state, redraw, setFocus }) => {
+  const ov = state.overlay || {}
+  const items = ov.items || []
+  const cursor = Math.min(Math.max(0, items.length - 1), ov.cursor || 0)
+
+  const confirm = () => {
+    const onConfirm = ov.onConfirm
+    const returnRing = ov.returnRing
+    const finalItems = ov.items || []
+    state.overlay = null
+    if (returnRing) state.focusRing = returnRing
+    state.mode = 'nav'
+    setFocus?.(returnRing === 'menu' ? 'menuPane' : 'mainPane')
+    Promise.resolve(onConfirm?.(finalItems)).finally(() => redraw?.())
+  }
+
+  const cancel = () => {
+    const returnRing = ov.returnRing
+    state.overlay = null
+    if (returnRing) state.focusRing = returnRing
+    state.mode = 'nav'
+    setFocus?.(returnRing === 'menu' ? 'menuPane' : 'mainPane')
+    redraw?.()
+  }
+
+  return {
+    type: 'border',
+    id: 'checklistPickerOverlay',
+    focusable: true,
+    ...paneBorderStyle(true, true),
+    bg: THEME.cardBg,
+    width: '74%',
+    height: '72%',
+    padding: [1, 1, 1, 1],
+    inner: [
+      {
+        type: 'layout',
+        direction: 'vertical',
+        height: 'fill',
+        inner: [
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            inner: [
+              {
+                type: 'text',
+                text: ov.title || 'Select Items',
+                fg: THEME.accent,
+                bold: true,
+                width: 'fill',
+              },
+              {
+                type: 'text',
+                text: '[Space: toggle] [Enter: save] [Esc: cancel]',
+                fg: THEME.muted,
+              },
+            ],
+          },
+          ...(ov.subtitle
+            ? [
+                {
+                  type: 'text',
+                  text: ov.subtitle,
+                  fg: THEME.muted,
+                  margin: [0, 0, 0, 1],
+                },
+              ]
+            : []),
+          {
+            type: 'scroll',
+            id: 'checklistScroll',
+            height: 'fill',
+            scrollPadding: 1,
+            margin: [0, 1, 0, 1],
+            inner: [
+              {
+                type: 'layout',
+                direction: 'vertical',
+                inner: items.length
+                  ? items.map((item, idx) => {
+                      const sel = idx === cursor
+                      const badge = checklistBadge(item)
+                      return {
+                        type: 'layout',
+                        id: `chk_${idx}`,
+                        direction: 'horizontal',
+                        height: 1,
+                        bg: sel ? THEME.navBadgeBg : undefined,
+                        onClick: () => {
+                          ov.cursor = idx
+                          ov.items[idx] = cycleChecklistState(ov.items[idx])
+                          redraw?.()
+                        },
+                        inner: [
+                          {
+                            type: 'text',
+                            text: `${sel ? '▸ ' : '  '}${badge.text} `,
+                            fg: badge.fg,
+                            bold: sel,
+                          },
+                          {
+                            type: 'text',
+                            text: item.label || item.id,
+                            fg: sel ? THEME.accent : THEME.fg,
+                            bold: sel,
+                            width: 24,
+                          },
+                          {
+                            type: 'text',
+                            text: [badge.tag, item.detail]
+                              .filter(Boolean)
+                              .join('  '),
+                            fg: THEME.muted,
+                            width: 'fill',
+                          },
+                        ],
+                      }
+                    })
+                  : [
+                      {
+                        type: 'text',
+                        text: '  (no items available)',
+                        fg: THEME.muted,
+                      },
+                    ],
+              },
+            ],
+          },
+          {
+            type: 'layout',
+            direction: 'horizontal',
+            height: 1,
+            inner: [
+              {
+                type: 'text',
+                text: ' [Enter: Save] ',
+                fg: THEME.green,
+                bold: true,
+                onClick: confirm,
+              },
+              {
+                type: 'text',
+                text: '   [Esc: Cancel] ',
+                fg: THEME.muted,
+                onClick: cancel,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }
+}
+
 const renderOverlay = ({
   state,
   actions,
@@ -476,6 +747,12 @@ const renderOverlay = ({
   if (!state.overlay) return null
   if (state.overlay.kind === 'help') {
     return renderHelpOverlay({ actions, plugins })
+  }
+  if (state.overlay.kind === 'propertyHelp') {
+    return renderPropertyHelpOverlay({ state, redraw })
+  }
+  if (state.overlay.kind === 'checklistPicker') {
+    return renderChecklistPickerOverlay({ state, redraw, setFocus })
   }
   if (state.overlay.kind === 'palette') {
     return renderPaletteOverlay({ state, actions, redraw, setFocus })
@@ -506,5 +783,6 @@ const renderOverlay = ({
 
 module.exports = {
   THINKING_CHOICES,
+  cycleChecklistState,
   renderOverlay,
 }

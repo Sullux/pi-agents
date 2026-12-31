@@ -19,6 +19,7 @@ const { GroupsBuiltinPlugin } = require('./plugins/groups')
 const { LogsBuiltinPlugin } = require('./plugins/logs')
 const { ConfigBuiltinPlugin } = require('./plugins/config')
 const { OverviewBuiltinPlugin } = require('./plugins/overview')
+const { ensureSkillBinsInPath } = require('../services/env')
 
 const createPageTui = ({
   flags = {},
@@ -196,6 +197,34 @@ const createPageTui = ({
       redraw()
     },
     openModelPicker,
+    openPropertyHelp: (meta) => {
+      state.overlay = {
+        kind: 'propertyHelp',
+        meta: meta || {},
+        returnRing: state.focusRing,
+      }
+      setFocus('propertyHelpOverlay')
+      redraw()
+    },
+    openChecklistPicker: ({
+      title = 'Select Items',
+      subtitle = '',
+      items = [],
+      onConfirm,
+    } = {}) => {
+      state.overlay = {
+        kind: 'checklistPicker',
+        title,
+        subtitle,
+        items: items.map((it) => ({ ...it })),
+        cursor: 0,
+        returnRing: state.focusRing,
+        onConfirm,
+      }
+      state.mode = 'edit'
+      setFocus('checklistPickerOverlay')
+      redraw()
+    },
     dateField,
     exitEditMode: () => {
       state.onCancelEdit = null
@@ -307,8 +336,12 @@ const createPageTui = ({
   const builtinFactories = [
     OverviewBuiltinPlugin({
       state,
+      loader,
       getPlugins,
       onOpenAgents: openAgentsModal,
+      homeDir,
+      repoRoot,
+      fs,
     }),
     LiveBuiltinPlugin({ state, runtime, setFocus, redraw }),
     LogsBuiltinPlugin({ state }),
@@ -373,6 +406,7 @@ const createPageTui = ({
   })
 
   const start = async ({ poll = true } = {}) => {
+    ensureSkillBinsInPath({ repoRoot })
     await runtime.onScopeUpdated()
     for (const p of plugins) {
       try {

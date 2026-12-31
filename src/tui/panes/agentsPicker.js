@@ -103,9 +103,26 @@ const renderScopeCard = ({ item, selected, onClick }) => {
   }
 
   const ag = item.agent
-  const dot = ag.busy ? '◐' : ag.running ? '●' : '○'
-  const dotFg = ag.busy ? THEME.yellow : ag.running ? THEME.green : THEME.muted
-  const statusWord = ag.busy ? 'streaming' : ag.running ? 'idle' : 'stopped'
+  const lifecycle =
+    ag.lifecycleState ||
+    (ag.enabled === false
+      ? 'disabled'
+      : !ag.running
+        ? 'asleep'
+        : ag.busy || (ag.queuedFollowUps || 0) > 0
+          ? 'active'
+          : 'awake')
+  const badgeMap = {
+    disabled: { dot: '🔴', fg: THEME.red, word: 'disabled' },
+    asleep: { dot: '🟡', fg: THEME.yellow, word: 'asleep' },
+    awake: { dot: '🟢', fg: THEME.green, word: 'awake' },
+    active: { dot: '🔵', fg: THEME.cyan, word: 'active' },
+  }
+  const {
+    dot,
+    fg: dotFg,
+    word: statusWord,
+  } = badgeMap[lifecycle] || badgeMap.asleep
   const ctxPct =
     ag.contextPct != null
       ? `${ag.contextPct}% (${Math.round((ag.contextTokens || 0) / 1000)}k)`
@@ -187,8 +204,12 @@ const renderAgentsPicker = ({
   const currentItem = items[cursor]
   const runVerb =
     currentItem?.kind === 'agent' && currentItem.agent?.running
-      ? 'stop'
-      : 'start'
+      ? 'sleep'
+      : 'wake'
+  const enableVerb =
+    currentItem?.kind === 'agent' && currentItem.agent?.enabled === false
+      ? 'enable'
+      : 'disable'
 
   const cardRows = []
   items.forEach((item, idx) => {
@@ -251,7 +272,7 @@ const renderAgentsPicker = ({
               },
               {
                 type: 'text',
-                text: `[Enter:open] [n:new] [r:${runVerb}] [x:int] [f:follow] [d:remove]${isModal ? ' [Esc:close]' : ''}`,
+                text: `[Enter:open] [n:new] [e:${enableVerb}] [r:${runVerb}] [x:int] [f:follow] [d:remove]${isModal ? ' [Esc:close]' : ''}`,
                 fg: THEME.muted,
               },
             ],

@@ -1,9 +1,54 @@
 const crypto = require('node:crypto')
 const fs = require('node:fs')
+const path = require('node:path')
 const YAML = require('yaml')
 const { loadTelegramConfig, saveTelegramConfig, toSlug } = require('./config')
 
 const generatePairingCode = () => String(crypto.randomInt(100000, 999999))
+
+const formatManagedBotUsername = ({ agent, name } = {}) => {
+  const raw = String(agent || name || 'agent')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  let stem = raw.replace(/_?bot$/i, '') || 'agent'
+  if (/^[0-9]/.test(stem)) stem = `a_${stem}`
+  const maxStem = 32 - 4 // leave room for '_bot'
+  if (stem.length > maxStem) {
+    stem = stem.slice(0, maxStem).replace(/_+$/g, '') || 'agent'
+  }
+  const candidate = `${stem}_bot`
+  return candidate.length >= 5 ? candidate : `${stem}1_bot`
+}
+
+const validateTelegramBotUsername = (raw) => {
+  const clean = String(raw || '')
+    .trim()
+    .replace(/^@/, '')
+  if (!clean) return { ok: false, error: 'Telegram username is required.' }
+  if (clean.length < 5 || clean.length > 32) {
+    return {
+      ok: false,
+      error: `Username '${clean}' must be 5–32 characters (currently ${clean.length}).`,
+    }
+  }
+  if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(clean)) {
+    return {
+      ok: false,
+      error:
+        'Username must start with a letter and use only letters, numbers, and underscores (_).',
+    }
+  }
+  if (!/bot$/i.test(clean)) {
+    return {
+      ok: false,
+      error: 'Telegram bot usernames must end with "bot" (e.g. alpha_bot).',
+    }
+  }
+  return { ok: true, username: clean }
+}
 
 const buildNewBotDeepLink = ({
   managerUsername,
@@ -185,6 +230,68 @@ const persistPairedUserId = ({ configPath, userId, botId = null }) => {
   }
 }
 
+const PENDING_TTL_MS = 15 * 60 * 1000
+
+const pendingManagedFile = (configPath) => {
+  const cfg = loadTelegramConfig({ configPath })
+  return path.join(cfg.telegramHome, 'pending-managed.json')
+}
+
+const readPendingList = (filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) return []
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    const now = Date.now()
+    return (Array.isArray(parsed) ? parsed : []).filter(
+      (x) => x && now - Number(x.requestedAt || 0) < PENDING_TTL_MS,
+    )
+  } catch {
+    return []
+  }
+}
+
+const recordPendingManagedBot = ({
+  configPath,
+  agent,
+  botId = null,
+  suggestedUsername = null,
+} = {}) => {
+  const filePath = pendingManagedFile(configPath)
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  const list = readPendingList(filePath).filter(
+    (x) => x.agent !== agent && x.suggestedUsername !== suggestedUsername,
+  )
+  const entry = {
+    agent: toSlug(agent || botId || 'assistant'),
+    botId: toSlug(botId || agent || 'assistant'),
+    suggestedUsername: suggestedUsername
+      ? String(suggestedUsername).replace(/^@/, '').toLowerCase()
+      : null,
+    requestedAt: Date.now(),
+  }
+  list.push(entry)
+  fs.writeFileSync(filePath, JSON.stringify(list, null, 2), 'utf8')
+  return entry
+}
+
+const consumePendingManagedBot = ({ configPath, username = null } = {}) => {
+  const filePath = pendingManagedFile(configPath)
+  const list = readPendingList(filePath)
+  if (!list.length) return null
+  const cleanUser = username
+    ? String(username).replace(/^@/, '').toLowerCase()
+    : null
+  let idx = cleanUser
+    ? list.findIndex((x) => x.suggestedUsername === cleanUser)
+    : -1
+  if (idx < 0) idx = list.length - 1
+  const [match] = list.splice(idx, 1)
+  try {
+    fs.writeFileSync(filePath, JSON.stringify(list, null, 2), 'utf8')
+  } catch {}
+  return match || null
+}
+
 const persistManagedBot = ({
   configPath,
   botId = null,
@@ -199,16 +306,20 @@ const persistManagedBot = ({
   const resolvedAgent = toSlug(agent || botId || username || 'assistant')
   const resolvedId = toSlug(botId || resolvedAgent || username) || 'bot'
 
+  const idx = bots.findIndex(
+    (b) => b.id === resolvedId || (resolvedAgent && b.agent === resolvedAgent),
+  )
+  const existing = idx >= 0 ? bots[idx] : {}
   const entry = {
-    id: resolvedId,
+    ...existing,
+    id: existing.id || resolvedId,
     agent: resolvedAgent,
     ...(username ? { username: String(username).replace(/^@/, '') } : {}),
     ...(token ? { token } : {}),
-    topicMode: 'lazy',
+    topicMode: existing.topicMode || 'off',
   }
 
-  const idx = bots.findIndex((b) => b.id === resolvedId)
-  if (idx >= 0) bots[idx] = { ...bots[idx], ...entry }
+  if (idx >= 0) bots[idx] = entry
   else bots.push(entry)
   raw.bots = bots
 
@@ -218,10 +329,14 @@ const persistManagedBot = ({
 
 module.exports = {
   generatePairingCode,
+  formatManagedBotUsername,
+  validateTelegramBotUsername,
   buildNewBotDeepLink,
   telegramJsonCall,
   sendManagedBotPromptButton,
   pollForPairingCode,
   persistPairedUserId,
+  recordPendingManagedBot,
+  consumePendingManagedBot,
   persistManagedBot,
 }

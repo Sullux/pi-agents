@@ -19,11 +19,16 @@ const LIST_KEYS = new Set([
   'extensions',
   'contextRoots',
   'instructions',
+  'peers',
   'compaction.preserve',
 ])
 
 const ALLOWED_SCALARS = new Set([
   'name',
+  'description',
+  'discoverable',
+  'enabled',
+  'idleTimeout',
   'template',
   'model',
   'thinking',
@@ -37,6 +42,11 @@ const ALLOWED_SCALARS = new Set([
 
 const ALLOWED_TOP_KEYS = new Set([
   'name',
+  'description',
+  'discoverable',
+  'enabled',
+  'idleTimeout',
+  'peers',
   'template',
   'model',
   'thinking',

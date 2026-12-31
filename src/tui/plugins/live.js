@@ -14,11 +14,23 @@ const LiveBuiltinPlugin =
 
     renderBadge: ({ height, selected, scope }) => {
       const ag = scope.agent || {}
-      const dotFg = ag.busy
-        ? THEME.yellow
-        : ag.running
-          ? THEME.green
-          : THEME.muted
+      const st =
+        ag.lifecycleState ||
+        (ag.enabled === false
+          ? 'disabled'
+          : !ag.running
+            ? 'asleep'
+            : ag.busy || (ag.queuedFollowUps || 0) > 0
+              ? 'active'
+              : 'awake')
+      const dot =
+        st === 'disabled'
+          ? '🔴'
+          : st === 'asleep'
+            ? '🟡'
+            : st === 'active'
+              ? '🔵'
+              : '🟢'
       return {
         type: 'layout',
         direction: 'vertical',
@@ -32,9 +44,8 @@ const LiveBuiltinPlugin =
             inner: [
               {
                 type: 'text',
-                text: ag.busy ? '◐ ' : '● ',
-                fg: dotFg,
-                width: 2,
+                text: `${dot} `,
+                width: 3,
               },
               {
                 type: 'text',

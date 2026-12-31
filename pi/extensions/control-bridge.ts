@@ -83,6 +83,13 @@ export default function (pi: ExtensionAPI) {
         cwd: currentCtx?.cwd || process.cwd(),
       }),
       isIdle: () => (currentCtx ? currentCtx.isIdle() : true),
+      idleTimeoutMs: Number(process.env.PAGE_IDLE_TIMEOUT_MS || 0) || 0,
+      onIdleTimeout: () => {
+        console.log('[control-bridge] Idle timeout reached; sleeping.')
+        const stopPromise = bridgeServer?.stop?.() || Promise.resolve()
+        bridgeCore?.shutdown?.()
+        Promise.resolve(stopPromise).finally(() => process.exit(0))
+      },
     })
 
     bridgeServer = BridgeServer({ socketPath, core: bridgeCore })

@@ -130,19 +130,23 @@ const loadTelegramConfig = ({
   env = process.env,
   homeDir = os.homedir(),
 } = {}) => {
-  const telegramHome = resolveDefaultTelegramHome({
-    profileFlag,
-    env,
-    homeDir,
-  })
-  const defaultPath = path.join(telegramHome, 'config.yaml')
-  const candidates = [
-    configPath,
-    env.PAGE_TELEGRAM_CONFIG,
-    defaultPath,
-    path.join(telegramHome, 'config.yml'),
-    path.join(telegramHome, 'config.json'),
-  ].filter(Boolean)
+  const explicitPath = configPath || env.PAGE_TELEGRAM_CONFIG || null
+  const resolvedExplicit = explicitPath ? path.resolve(explicitPath) : null
+  const telegramHome = resolvedExplicit
+    ? path.dirname(resolvedExplicit)
+    : resolveDefaultTelegramHome({
+        profileFlag,
+        env,
+        homeDir,
+      })
+  const defaultPath = resolvedExplicit || path.join(telegramHome, 'config.yaml')
+  const candidates = resolvedExplicit
+    ? [resolvedExplicit]
+    : [
+        defaultPath,
+        path.join(telegramHome, 'config.yml'),
+        path.join(telegramHome, 'config.json'),
+      ]
 
   let fileData = {}
   let loadedFrom = null

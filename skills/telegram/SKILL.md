@@ -22,7 +22,7 @@ Bot tokens, allowlisted Telegram user IDs, and agent mappings live in `<profile>
 
 ```bash
 # 1. Configure a bot (store token directly or via env var)
-telegram bot add alpha --agent alpha-pm --token-env TELEGRAM_ALPHA_TOKEN --allow-user 123456789 --topic-mode lazy
+telegram bot add my-assistant --agent my-assistant --token-env TELEGRAM_ASSISTANT_TOKEN --allow-user 123456789 --topic-mode lazy
 
 # 2. Start the profile events daemon + Telegram bridge
 telegram bridge start

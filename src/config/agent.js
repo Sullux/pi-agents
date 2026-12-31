@@ -53,6 +53,10 @@ const AgentConfig = ({ fs = defaultFs, agentsRoot, agentsConfigDir } = {}) => {
           slug,
           name: loaded?.data?.name || id,
           description: loaded?.data?.description || null,
+          enabled:
+            loaded?.data?.enabled !== undefined
+              ? loaded.data.enabled
+              : undefined,
           filePath: path.join(yamlDir, fname),
         })
       }
@@ -73,6 +77,10 @@ const AgentConfig = ({ fs = defaultFs, agentsRoot, agentsConfigDir } = {}) => {
             slug,
             name: loaded?.data?.name || id,
             description: loaded?.data?.description || null,
+            enabled:
+              loaded?.data?.enabled !== undefined
+                ? loaded.data.enabled
+                : undefined,
             filePath: loaded?.filePath || null,
           })
         }

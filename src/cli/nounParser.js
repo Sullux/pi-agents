@@ -33,6 +33,13 @@ const parseNounPath = (rawToken = '') => {
     if (parts.length === 1) return { kind: 'resources', parts }
   }
 
+  if (root === 'services') {
+    if (parts.length === 1) return { kind: 'services', parts }
+    if (parts.length >= 2) {
+      return { kind: 'service', serviceId: parts.slice(1).join('.'), parts }
+    }
+  }
+
   if (root === 'skills') {
     if (parts.length === 1) return { kind: 'skills', parts }
     if (parts.length === 2) return { kind: 'skill', skill: slug, parts }

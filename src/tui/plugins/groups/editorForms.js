@@ -64,7 +64,7 @@ const GroupEditorMutations = ({
         }
         if (!trimmed || trimmed === '(none)' || trimmed === '(inherit)') {
           delete next[key]
-        } else if (key === 'discoverable') {
+        } else if (key === 'discoverable' || key === 'enabled') {
           next[key] = trimmed === 'false' ? false : true
         } else if (kind === 'list') {
           const items = trimmed

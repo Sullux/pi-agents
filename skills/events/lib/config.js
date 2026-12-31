@@ -19,6 +19,100 @@ const parseConfigFile = (filePath) => {
   return JSON.parse(raw) || {}
 }
 
+const resolveEnvValue = (val, env = process.env) => {
+  if (val && typeof val === 'object' && typeof val.env === 'string') {
+    const varName = val.env.trim().replace(/^\$/, '')
+    return varName && env[varName] !== undefined ? String(env[varName]) : ''
+  }
+  return val
+}
+
+const resolveEnvDeep = (node, env = process.env) => {
+  if (node && typeof node === 'object' && typeof node.env === 'string') {
+    return resolveEnvValue(node, env)
+  }
+  if (Array.isArray(node)) return node.map((x) => resolveEnvDeep(x, env))
+  if (node && typeof node === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(node)) {
+      out[k] = resolveEnvDeep(v, env)
+    }
+    return out
+  }
+  return node
+}
+
+const normalizeTelegramConfigForDaemon = (
+  rawTelegramConfig,
+  { eventsHome, env = process.env },
+) => {
+  if (!rawTelegramConfig) return null
+  const defaultAllowed = (
+    Array.isArray(rawTelegramConfig.defaultAllowedUserIds)
+      ? rawTelegramConfig.defaultAllowedUserIds
+      : []
+  )
+    .map(Number)
+    .filter((uid) => Number.isFinite(uid) && uid > 0)
+
+  const normalizeBot = (b, overrides = {}) => {
+    const token =
+      resolveEnvValue(b?.token, env) ||
+      (b?.tokenEnv ? String(env[b.tokenEnv] || '') : '')
+    const rawAllowed = (
+      Array.isArray(b?.allowedUserIds) ? b.allowedUserIds : []
+    )
+      .map(Number)
+      .filter((uid) => Number.isFinite(uid) && uid > 0)
+    const allowedUserIds = [...new Set([...defaultAllowed, ...rawAllowed])]
+    return {
+      ...b,
+      ...overrides,
+      token: token === undefined || token === null ? '' : String(token),
+      allowedUserIds,
+    }
+  }
+
+  const bots = (
+    Array.isArray(rawTelegramConfig.bots) ? rawTelegramConfig.bots : []
+  ).map((b) =>
+    normalizeBot(b, {
+      ignoreGroupInbound:
+        b?.ignoreGroupInbound !== undefined
+          ? Boolean(b.ignoreGroupInbound)
+          : Boolean(rawTelegramConfig.supergroupChatId) &&
+            b?.role !== 'manager' &&
+            !b?.canManageBots,
+    }),
+  )
+
+  if (
+    rawTelegramConfig.managerBot &&
+    typeof rawTelegramConfig.managerBot === 'object'
+  ) {
+    const mgr = normalizeBot(
+      {
+        id: rawTelegramConfig.managerBot.id || 'manager',
+        role: 'manager',
+        canManageBots: true,
+        allowPairing: true,
+        ignoreGroupInbound: false,
+        ...rawTelegramConfig.managerBot,
+      },
+      { canManageBots: true, allowPairing: true, ignoreGroupInbound: false },
+    )
+    if (mgr.token && !bots.some((b) => b.id === mgr.id)) {
+      bots.push(mgr)
+    }
+  }
+
+  return {
+    ...rawTelegramConfig,
+    filesDir: rawTelegramConfig.filesDir || path.join(eventsHome, 'files'),
+    bots,
+  }
+}
+
 const resolveActiveProfileDir = ({
   profileFlag = null,
   env = process.env,
@@ -109,11 +203,14 @@ const loadEventsConfig = ({
       ? fileData.emailConfigPath
       : path.resolve(eventsHome, fileData.emailConfigPath)
     : null
-  const emailConfig =
+  const rawEmailConfig =
     fileData.email ||
     (resolvedEmailConfigPath && fs.existsSync(resolvedEmailConfigPath)
       ? parseConfigFile(resolvedEmailConfigPath)
       : null)
+  const emailConfig = rawEmailConfig
+    ? resolveEnvDeep(rawEmailConfig, env)
+    : null
 
   const defaultTelegramConfigPath = path.resolve(
     eventsHome,
@@ -135,19 +232,10 @@ const loadEventsConfig = ({
     (resolvedTelegramConfigPath && fs.existsSync(resolvedTelegramConfigPath)
       ? parseConfigFile(resolvedTelegramConfigPath)
       : null)
-  const telegramConfig = rawTelegramConfig
-    ? {
-        ...rawTelegramConfig,
-        filesDir: rawTelegramConfig.filesDir || path.join(eventsHome, 'files'),
-        bots: (Array.isArray(rawTelegramConfig.bots)
-          ? rawTelegramConfig.bots
-          : []
-        ).map((bot) => ({
-          ...bot,
-          token: bot.token || (bot.tokenEnv ? env[bot.tokenEnv] || '' : ''),
-        })),
-      }
-    : null
+  const telegramConfig = normalizeTelegramConfigForDaemon(rawTelegramConfig, {
+    eventsHome,
+    env,
+  })
 
   return {
     loadedFrom,

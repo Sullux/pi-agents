@@ -1,11 +1,8 @@
 const defaultFs = require('node:fs')
-const path = require('node:path')
 const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
-const {
-  resolveAgentContext,
-  startAgentSession,
-} = require('../runtime/agentSession')
+const { startAgentSession } = require('../runtime/agentSession')
+const { launchAgentRuntime } = require('../runtime/wakeAgent')
 const { toSlug } = require('../slug')
 
 const resolveAgentId = (loader, agentRef) =>
@@ -76,134 +73,44 @@ const handleStartCommand = async ({
   try {
     resolved = loader.resolveAgentSettings
       ? loader.resolveAgentSettings(agentId, flags).resolved
-      : {
-          model: flags.model || ag?.model || sys.defaultModel,
-          thinking: flags.thinking || ag?.thinking || sys.defaultThinking,
-          home: flags.home || ag?.home || null,
-          context: flags.context || ag?.context || null,
-          cwd: flags.cwd || ag?.cwd || null,
-          skills: [],
-          extensions: [],
-          contextRoots: [],
-          instructions: [],
-          env: { ...(ag?.env || {}) },
-          compaction: {
-            thresholdTokens: ag?.compactTokens,
-            thresholdPercent: ag?.compactPercent,
-            preserve: [],
-          },
-        }
+      : { enabled: true }
   } catch (err) {
     stderr(`Error: ${err.message}`)
     return 1
   }
 
-  if (resolved.home && !fs.existsSync(resolved.home) && fs.mkdirSync) {
-    fs.mkdirSync(resolved.home, { recursive: true })
-  }
-
-  let syncedLinks = null
-  if (loader.syncAgentLinks) {
-    try {
-      syncedLinks = loader.syncAgentLinks(agentId, flags)
-    } catch (err) {
-      stderr(`Error: ${err.message}`)
-      return 1
-    }
-  }
-
-  const contextResult = resolveAgentContext({
-    contextManager,
-    agent: agentId,
-    contextName: flags.context || resolved.context,
-    cwd: flags.cwd || resolved.cwd,
-    home: resolved.home,
-    fs,
-  })
-  if (!contextResult.ok) {
-    stderr(`Error: ${contextResult.error}`)
+  if (resolved.enabled === false && !flags.force) {
+    stderr(
+      `Error: Agent '${toSlug(agentId)}' is disabled. Enable it with: page agents.${toSlug(agentId)} enable`,
+    )
     return 1
   }
 
-  const context = contextResult.context
-  const env = loader.resolveInstanceEnv
-    ? loader.resolveInstanceEnv(agentId, '', flags)
-    : { ...(resolved.env || {}) }
-  if (sys.compaction?.defaultPercent && !env.COMPACT_PERCENT) {
-    env.COMPACT_PERCENT = String(sys.compaction.defaultPercent)
-  }
-  if (sys.compaction?.modelOverrides && !env.COMPACT_MODEL_OVERRIDES) {
-    env.COMPACT_MODEL_OVERRIDES = JSON.stringify(sys.compaction.modelOverrides)
-  }
-  if (ag?.compactPercent && !env.COMPACT_PERCENT) {
-    env.COMPACT_PERCENT = String(ag.compactPercent)
-  }
-  if (ag?.compactTokens && !env.COMPACT_TOKENS) {
-    env.COMPACT_TOKENS = String(ag.compactTokens)
-  }
-
-  let skills = []
-  if (syncedLinks && resolved.home) {
-    const cwdMatchesHome =
-      path.resolve(context.cwd) === path.resolve(resolved.home)
-    skills = cwdMatchesHome
-      ? []
-      : (syncedLinks.skills || []).map((name) =>
-          path.join(resolved.home, '.agents', 'skills', name),
-        )
-  } else if (loader.resolveSkillPath) {
-    skills = (resolved.skills || [])
-      .map((s) => loader.resolveSkillPath(s, resolved.home))
-      .filter(Boolean)
-  }
-  const extensions = loader.resolveExtensionPath
-    ? (resolved.extensions || [])
-        .map((e) => loader.resolveExtensionPath(e, resolved.home))
-        .filter(Boolean)
-    : []
-
   const interactive = Boolean(flags.interactive || flags.i)
 
-  if (interactive && !flags.json) {
-    stdout(`[page] Starting agent '${agentId}' (interactive)...`)
-    if (resolved.home) stdout(`[page] Home: ${resolved.home}`)
-    stdout(`[page] Context: ${context.slug || context.name}`)
-    stdout(`[page] Working directory: ${context.cwd}`)
-  }
-
-  const slug = toSlug(agentId)
-  const displayName = resolved.name || slug
-  const identityLine = `Your agent ID/slug is '${slug}' and your given name is '${displayName}'${resolved.description ? ` (${resolved.description})` : ''}. Use '${slug}' in CLI/control calls and '${displayName}' when addressed by name.`
-  const mergedInstructions = [identityLine, ...(resolved.instructions || [])]
-
-  let res
+  let launched
   try {
-    res = await startImpl({
-      agent: agentId,
-      name: displayName,
-      description: resolved.description || null,
-      home: resolved.home,
-      context,
-      sessionsDir: contextManager.getSessionsDir(agentId),
-      agentsRoot: loader.agentsRoot,
-      model: resolved.model,
-      thinking: resolved.thinking,
-      skills,
-      extensions,
-      env,
-      compactPercent: flags['compact-percent'],
-      compactTokens: flags['compact-tokens'],
-      maxContextTokens: flags['max-context-tokens'],
-      compaction: resolved.compaction,
-      contextRoots: resolved.contextRoots,
-      promptFiles: resolved.promptFiles || [],
-      instructions: mergedInstructions,
+    launched = await launchAgentRuntime({
+      agentId,
+      flags,
+      loader,
+      contextManager,
+      tracker,
       interactive,
-      sessionTracker: tracker,
+      startImpl,
+      fs,
     })
   } catch (err) {
     stderr(`Error: ${err.message}`)
     return 1
+  }
+
+  const { res, context } = launched
+  if (interactive && !flags.json) {
+    stdout(`[page] Starting agent '${agentId}' (interactive)...`)
+    if (launched.resolved.home) stdout(`[page] Home: ${launched.resolved.home}`)
+    stdout(`[page] Context: ${context.slug || context.name}`)
+    stdout(`[page] Working directory: ${context.cwd}`)
   }
 
   if (!interactive) {

@@ -170,6 +170,8 @@ const resolveChildEnv = ({
   contextRoots = [],
   promptFiles = [],
   instructions = [],
+  idleTimeoutMs = 0,
+  interactive = false,
   homeDir = os.homedir(),
   fs = defaultFs,
 }) => {
@@ -263,6 +265,9 @@ const resolveChildEnv = ({
       : {}),
     ...(name ? { PAGE_AGENT_DISPLAY_NAME: String(name) } : {}),
     ...(description ? { PAGE_AGENT_DESCRIPTION: String(description) } : {}),
+    ...(!interactive && idleTimeoutMs > 0
+      ? { PAGE_IDLE_TIMEOUT_MS: String(idleTimeoutMs) }
+      : {}),
     COORD_AGENT: env.COORD_AGENT || `agent-${agent}`,
     PAGE_AGENT: agent,
     PAGE_CONTROL_SOCKET: socketPath,
@@ -351,6 +356,7 @@ const startAgentSession = async ({
   contextRoots = [],
   promptFiles = [],
   instructions = [],
+  idleTimeoutMs = 0,
   interactive = false,
   sessionTracker,
   spawnImpl = spawn,
@@ -384,6 +390,8 @@ const startAgentSession = async ({
     contextRoots,
     promptFiles,
     instructions,
+    idleTimeoutMs,
+    interactive,
     fs,
   })
 

@@ -1,4 +1,6 @@
 # Base runtime defaults for all page agents
+enabled: true
+idleTimeout: 10m
 compaction:
   thresholdTokens: 225000
   thresholdPercent: 80

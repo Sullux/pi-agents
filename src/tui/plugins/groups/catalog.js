@@ -141,6 +141,24 @@ const buildGroupEditorItems = ({
       value: Array.isArray(d.peers) ? d.peers.join(', ') : d.peers || '',
       placeholder: '(*, groups, none, or agent slugs)',
     },
+    {
+      id: 'field:enabled',
+      section: 'Discovery & Peers',
+      kind: 'cycle',
+      key: 'enabled',
+      label: 'Enabled',
+      value: d.enabled === undefined ? '(inherit)' : String(d.enabled),
+      options: ['(inherit)', 'true', 'false'],
+    },
+    {
+      id: 'field:idleTimeout',
+      section: 'Discovery & Peers',
+      kind: 'text',
+      key: 'idleTimeout',
+      label: 'Idle Timeout',
+      value: d.idleTimeout !== undefined ? String(d.idleTimeout) : '',
+      placeholder: '10m (or off)',
+    },
   ]
 
   const resources = store ? store.loadResources() : {}

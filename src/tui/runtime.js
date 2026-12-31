@@ -256,16 +256,30 @@ const TuiRuntime = ({
         fs,
       )
 
+      const isEnabled = resolved.enabled !== false
+      const isBusy = Boolean(status?.isStreaming || status?.busy)
+      const qDepth = status?.queuedFollowUps || status?.queueDepth || 0
+      const lifecycleState = !isEnabled
+        ? 'disabled'
+        : !sess
+          ? 'asleep'
+          : isBusy || qDepth > 0
+            ? 'active'
+            : 'awake'
+
       agents.push({
         id: entry.id || entry.slug,
         slug: entry.slug,
         name: resolved.name || entry.name || entry.slug,
         description: resolved.description || entry.description || '',
+        enabled: isEnabled,
+        idleTimeout: resolved.idleTimeout || '10m',
+        lifecycleState,
         discoverable: resolved.discoverable !== false,
         peers: resolved.peers || [],
         running: Boolean(sess),
         pid: sess?.pid || null,
-        busy: Boolean(status?.isStreaming),
+        busy: isBusy,
         model: status?.model || resolved.model || null,
         thinking: resolved.thinking || null,
         activeContext: activeCtxObj?.title || activeCtxObj?.slug || null,
@@ -274,7 +288,7 @@ const TuiRuntime = ({
         contextTokens: usage.tokens,
         contextPct: usage.pct,
         previewLines,
-        queuedFollowUps: status?.queuedFollowUps || 0,
+        queuedFollowUps: qDepth,
         home: resolved.home || path.join(loader.agentsRoot, entry.slug),
       })
     }
@@ -483,6 +497,29 @@ const TuiRuntime = ({
         fs.mkdirSync(dir, { recursive: true })
       }
       fs.writeFileSync(filePath, YAML.stringify(data))
+      if (
+        loader?.groupStore &&
+        ['groups', 'resources', 'skills'].includes(
+          String(dotPath || '').split('.')[0],
+        )
+      ) {
+        try {
+          const allAgents = loader.agent?.listEntries?.() || []
+          const matched = allAgents.find((a) => a.filePath === filePath)
+          if (matched) {
+            const { syncAgentLinks } = require('../groups/sync')
+            const { resolved } = loader.resolveAgentSettings(matched.slug)
+            syncAgentLinks({
+              agentSlug: matched.slug,
+              agentHome: resolved.home,
+              resolved,
+              groupStore: loader.groupStore,
+              resolveSkillPath: (s, home) => loader.resolveSkillPath(s, home),
+              fs,
+            })
+          }
+        } catch {}
+      }
       await refreshWorkspace()
       state.toast = {
         text: unset ? `Unset ${dotPath}` : `Saved ${dotPath}`,
@@ -663,11 +700,22 @@ const TuiRuntime = ({
   const dispatchAgent = async ({ agent, context, op = 'follow', message }) => {
     const slug = toSlug(agent || state.selectedAgentSlug)
     if (!slug || !String(message || '').trim()) return { ok: false }
-    const socketPath = resolveControlSocketPath({
+    const { wakeAndConnectAgent } = require('../runtime/wakeAgent')
+    const wakeRes = await wakeAndConnectAgent({
+      agentId: slug,
+      loader,
+      contextManager,
+      tracker,
       agentsRoot: loader.agentsRoot,
-      agent: slug,
+      startImpl,
+      clientFactory,
     })
-    const client = clientFactory({ socketPath })
+    if (!wakeRes.ok) {
+      state.toast = { text: wakeRes.error, level: 'error' }
+      redraw?.()
+      return { ok: false, error: wakeRes.error }
+    }
+    const client = wakeRes.client
     const ctxObj = context
       ? contextManager?.get?.(slug, context)
       : state.selectedContextSlug
@@ -761,11 +809,19 @@ const TuiRuntime = ({
     if (ag.running && ag.pid) {
       try {
         process.kill(ag.pid, 'SIGTERM')
-        state.toast = { text: `Stopped ${ag.slug} (SIGTERM)`, level: 'warn' }
+        state.toast = { text: `Slept ${ag.slug} (SIGTERM)`, level: 'warn' }
       } catch (err) {
         state.toast = { text: err.message, level: 'error' }
       }
       await refreshWorkspace()
+      redraw?.()
+      return
+    }
+    if (ag.enabled === false) {
+      state.toast = {
+        text: `Agent '${ag.slug}' is disabled — press [e] to enable`,
+        level: 'error',
+      }
       redraw?.()
       return
     }
@@ -819,12 +875,49 @@ const TuiRuntime = ({
         contextRoots: resolved.contextRoots,
         promptFiles: resolved.promptFiles || [],
         instructions: [identityLine, ...(resolved.instructions || [])],
+        idleTimeoutMs: resolved.idleTimeoutMs ?? 10 * 60 * 1000,
         interactive: false,
         sessionTracker: tracker,
       })
       state.toast = {
-        text: `Started ${ag.slug} (pid=${started?.pid || '?'})`,
+        text: `Woke ${ag.slug} (pid=${started?.pid || '?'})`,
         level: 'ok',
+      }
+    } catch (err) {
+      state.toast = { text: err.message, level: 'error' }
+    }
+    await refreshWorkspace()
+    redraw?.()
+  }
+
+  const toggleAgentEnabled = async (slugRef = state.selectedAgentSlug) => {
+    const slug = toSlug(slugRef || '')
+    const ag = state.agents.find((a) => a.slug === slug)
+    if (!ag) return
+    const nextEnabled = ag.enabled === false
+    try {
+      const yamlPath =
+        loader?.agent?.getYamlConfigPath?.(slug) ||
+        path.join(loader.agentsRoot, '.page', 'agents', `${slug}.yaml`)
+      if (loader?.mergeAgentSettings) {
+        loader.mergeAgentSettings(slug, { enabled: nextEnabled })
+      } else {
+        await patchYamlFile({
+          filePath: yamlPath,
+          dotPath: 'enabled',
+          value: nextEnabled,
+        })
+      }
+      if (!nextEnabled && ag.running && ag.pid) {
+        try {
+          process.kill(ag.pid, 'SIGTERM')
+        } catch {}
+      }
+      state.toast = {
+        text: nextEnabled
+          ? `Enabled ${slug} (wake-on-message on)`
+          : `Disabled ${slug}`,
+        level: nextEnabled ? 'ok' : 'warn',
       }
     } catch (err) {
       state.toast = { text: err.message, level: 'error' }
@@ -903,8 +996,45 @@ const TuiRuntime = ({
     dispatchAgent,
     interruptAgent,
     toggleAgentRun,
+    toggleAgentEnabled,
     rotateSession,
     listAvailableTemplates,
+    listAvailableSkills: () => {
+      const seen = new Set()
+      const searchDirs = [
+        loader?.profileRoot
+          ? path.join(loader.profileRoot, '.agents', 'skills')
+          : null,
+        homeDir ? path.join(homeDir, '.agents', 'skills') : null,
+        path.resolve(__dirname, '../../skills'),
+      ].filter(Boolean)
+      const { scanSkillDir } = require('../cli/skillsScan')
+      const out = []
+      for (const dir of searchDirs) {
+        for (const sk of scanSkillDir(dir, fs)) {
+          if (seen.has(sk.name)) continue
+          seen.add(sk.name)
+          out.push(sk)
+        }
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name))
+    },
+    listAvailableGroups: () => {
+      if (!loader?.groupStore) return []
+      try {
+        return loader.groupStore.listGroups()
+      } catch {
+        return []
+      }
+    },
+    listAvailableResources: () => {
+      if (!loader?.groupStore) return {}
+      try {
+        return loader.groupStore.loadResources()
+      } catch {
+        return {}
+      }
+    },
     getModelCatalogState: () => modelCatalog.getState(),
     loadModels: (opts) => modelCatalog.loadModels(opts),
     createAgent,

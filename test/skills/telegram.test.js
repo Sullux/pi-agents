@@ -48,32 +48,62 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       path.join(profileDir, '.page', 'telegram', 'config.yaml'),
       [
         'topicMode: lazy',
+        'defaultAllowedUserIds: [9988]',
+        'managerBot:',
+        '  id: manager',
+        '  token:',
+        '    env: TG_MGR_TOKEN',
+        '  username: test_mgr_bot',
         'bots:',
-        '  - id: alpha',
-        '    agent: Alpha PM',
-        '    tokenEnv: TG_ALPHA_TOKEN',
+        '  - id: unit-test-dummy-handle',
+        '    agent: Unit Test Dummy Agent',
+        '    tokenEnv: TG_DUMMY_TOKEN',
         '    allowedUserIds: [4242]',
       ].join('\n'),
     )
 
     try {
-      const env = { TG_ALPHA_TOKEN: 'secret-token-123' }
+      const env = {
+        TG_DUMMY_TOKEN: 'unit-test-secret-token-123',
+        TG_MGR_TOKEN: 'mgr-secret-456',
+      }
       const tgCfg = loadTelegramConfig({ homeDir, env })
       assert.equal(
         tgCfg.telegramHome,
         path.join(profileDir, '.page', 'telegram'),
       )
-      assert.equal(tgCfg.bots.length, 1)
-      assert.equal(tgCfg.bots[0].agent, 'alpha-pm')
-      assert.equal(tgCfg.bots[0].token, 'secret-token-123')
-      assert.deepEqual(tgCfg.bots[0].allowedUserIds, [4242])
+      assert.equal(tgCfg.bots.length, 2)
+      assert.equal(tgCfg.bots[0].agent, 'unit-test-dummy-agent')
+      assert.equal(tgCfg.bots[0].token, 'unit-test-secret-token-123')
+      assert.deepEqual(tgCfg.bots[0].allowedUserIds, [9988, 4242])
 
       const evCfg = loadEventsConfig({ homeDir, env })
       assert.equal(
         evCfg.telegramConfig.filesDir,
         path.join(profileDir, '.page', 'events', 'files'),
       )
-      assert.equal(evCfg.telegramConfig.bots[0].token, 'secret-token-123')
+      assert.equal(
+        evCfg.telegramConfig.bots[0].token,
+        'unit-test-secret-token-123',
+      )
+      const mgrInDaemon = evCfg.telegramConfig.bots.find(
+        (b) => b.id === 'manager',
+      )
+      assert.ok(mgrInDaemon)
+      assert.equal(mgrInDaemon.token, 'mgr-secret-456')
+      assert.equal(mgrInDaemon.canManageBots, true)
+      assert.deepEqual(mgrInDaemon.allowedUserIds, [9988])
+
+      // Explicit non-existent configPath must stay isolated and never fall back to homeDir
+      const isolatedPath = path.join(tmp, 'custom-tg', 'config.yaml')
+      const isolated = loadTelegramConfig({
+        configPath: isolatedPath,
+        homeDir,
+        env,
+      })
+      assert.equal(isolated.configPath, isolatedPath)
+      assert.equal(isolated.telegramHome, path.dirname(isolatedPath))
+      assert.equal(isolated.bots.length, 0)
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
@@ -105,10 +135,10 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       filesDir: path.join(eventsDir, 'files'),
       bots: [
         {
-          id: 'alpha',
-          agent: 'alpha-pm',
-          token: 'tok',
-          username: 'SulluxAlphaBot',
+          id: 'unit-test-dummy-handle',
+          agent: 'unit-test-dummy-agent',
+          token: 'unit-test-dummy-token',
+          username: 'UnitTestDummyBot',
           allowedUserIds: [777],
           topicMode: 'lazy',
           defaultContext: 'Telegram',
@@ -120,8 +150,8 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
     }
 
     try {
-      const convId = deriveConversationId('alpha', 777, 55)
-      const botCh = deriveBotChannelId('alpha')
+      const convId = deriveConversationId('unit-test-dummy-handle', 777, 55)
+      const botCh = deriveBotChannelId('unit-test-dummy-handle')
       const userCh = deriveUserChannelId(777)
 
       await eventsClient.emit({
@@ -130,8 +160,8 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
         payload: {
           id: botCh,
           type: 'telegram',
-          address: 'bot:alpha',
-          label: 'SulluxAlphaBot',
+          address: 'bot:unit-test-dummy-handle',
+          label: 'UnitTestDummyBot',
         },
       })
       await eventsClient.emit({
@@ -213,7 +243,7 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
 
       assert.equal(res.handled, true)
       assert.equal(res.ok, true)
-      assert.equal(res.agent, 'alpha-pm')
+      assert.equal(res.agent, 'unit-test-dummy-agent')
       assert.equal(res.context, 'sprint-review')
       assert.equal(res.typingTriggered, true)
       assert.equal(res.replied, true)
@@ -222,7 +252,7 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       assert.ok(
         pageCalls.some(
           (c) =>
-            c.args[0] === 'agents.alpha-pm.contexts' &&
+            c.args[0] === 'agents.unit-test-dummy-agent.contexts' &&
             c.args[1] === 'add' &&
             c.args[2] === 'Sprint Review',
         ),
@@ -230,7 +260,7 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
 
       // Binding projected in SQLite
       const binding = store.getBindingByConversation(convId)
-      assert.equal(binding.agent, 'alpha-pm')
+      assert.equal(binding.agent, 'unit-test-dummy-agent')
       assert.equal(binding.context, 'sprint-review')
 
       // Typing event emitted
@@ -301,11 +331,11 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       let code = await cli.run([
         'bot',
         'add',
-        'alpha',
+        'unit-test-dummy-handle',
         '--agent',
-        'Alpha PM',
+        'Unit Test Dummy Agent',
         '--token',
-        'tok-123',
+        'unit-test-dummy-token',
         '--allow-user',
         '888',
         '--config',
@@ -314,15 +344,15 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       ])
       assert.equal(code, 0)
 
-      const convId = deriveConversationId('alpha', 888, 0)
+      const convId = deriveConversationId('unit-test-dummy-handle', 888, 0)
       code = await cli.run([
         'bind',
         '--bot',
-        'alpha',
+        'unit-test-dummy-handle',
         '--conversation',
         convId,
         '--agent',
-        'alpha-pm',
+        'unit-test-dummy-agent',
         '--context',
         'Ops Room',
         '--config',
@@ -337,7 +367,7 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       code = await cli.run([
         'send',
         '--bot',
-        'alpha',
+        'unit-test-dummy-handle',
         '--context',
         'ops-room',
         '--file',
@@ -390,7 +420,7 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       code = await cli.run([
         'edit',
         '--bot',
-        'alpha',
+        'unit-test-dummy-handle',
         '--context',
         'ops-room',
         '--message-id',
@@ -406,7 +436,7 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       code = await cli.run([
         'typing',
         '--bot',
-        'alpha',
+        'unit-test-dummy-handle',
         '--context',
         'ops-room',
         '--config',
@@ -451,7 +481,7 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
         version: '1.0.0',
         payload: {
           id: 'cbq-1',
-          botId: 'alpha',
+          botId: 'unit-test-dummy-handle',
           conversationId: convId,
           chatId: 888,
           messageThreadId: 0,
@@ -497,9 +527,9 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
     })
 
     const bot = {
-      id: 'alpha',
-      agent: 'alpha-pm',
-      token: 'tok',
+      id: 'unit-test-dummy-handle',
+      agent: 'unit-test-dummy-agent',
+      token: 'unit-test-dummy-token',
       allowedUserIds: [999],
       topicMode: 'lazy',
       defaultContext: 'Telegram',
@@ -509,7 +539,7 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
     const tgConfig = { telegramHome: tgDir, bots: [bot] }
 
     try {
-      const convId = deriveConversationId('alpha', 999, 0)
+      const convId = deriveConversationId('unit-test-dummy-handle', 999, 0)
       const res = await dispatchInboundToAgent({
         event: {
           id: 'evt-in-2',
@@ -520,9 +550,12 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
             conversationId: convId,
             channelId: deriveUserChannelId(999),
             recipients: [
-              { channelId: deriveBotChannelId('alpha'), role: 'to' },
+              {
+                channelId: deriveBotChannelId('unit-test-dummy-handle'),
+                role: 'to',
+              },
             ],
-            providerUniqueId: 'tg:alpha:999:5',
+            providerUniqueId: 'tg:unit-test-dummy-handle:999:5',
             occurredAt: Date.now(),
             content: [{ type: 'text/markdown', value: 'Send me buttons' }],
           },
@@ -583,12 +616,27 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
     } = require('../../skills/telegram/lib/config')
     const {
       buildNewBotDeepLink,
+      consumePendingManagedBot,
+      formatManagedBotUsername,
       persistPairedUserId,
       pollForPairingCode,
+      recordPendingManagedBot,
+      validateTelegramBotUsername,
     } = require('../../skills/telegram/lib/onboarding')
     const {
       RoomTelegramBridge,
     } = require('../../skills/telegram/lib/roomBridge')
+
+    assert.equal(
+      formatManagedBotUsername({ agent: 'oh1-alpha-assistant' }),
+      'oh1_alpha_assistant_bot',
+    )
+    const longUser = formatManagedBotUsername({
+      agent: 'very-long-agent-slug-name-exceeding-32',
+    })
+    assert.ok(longUser.length <= 32 && longUser.endsWith('_bot'))
+    assert.equal(validateTelegramBotUsername(longUser).ok, true)
+    assert.equal(validateTelegramBotUsername('bad-hyphen_bot').ok, false)
 
     saveTelegramConfig({
       configPath: cfgPath,
@@ -765,6 +813,34 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       )
       assert.ok(rendered.includes('@charles_mgr_bot'))
       assert.ok(!rendered.includes('"manager       "'))
+
+      // Pending managed bot intent maps telegram.managed_bot.updated cleanly to target agent
+      recordPendingManagedBot({
+        configPath: cfgPath,
+        agent: 'oh1-alpha-assistant',
+        suggestedUsername: 'oh1_alpha_assistant_bot',
+      })
+      const mbRes = await bridge.handleEvent({
+        type: 'telegram.managed_bot.updated',
+        payload: {
+          managedBotUserId: 555666,
+          username: 'oh1_alpha_assistant_bot',
+          name: 'Alpha',
+          token: '999:MANAGED_TOKEN',
+        },
+      })
+      assert.equal(mbRes.handled, true)
+      assert.equal(mbRes.managedBot.agent, 'oh1-alpha-assistant')
+      assert.equal(mbRes.managedBot.topicMode, 'off')
+      assert.equal(consumePendingManagedBot({ configPath: cfgPath }), null)
+      const afterManaged = loadTelegramConfig({ configPath: cfgPath })
+      assert.ok(
+        afterManaged.bots.some(
+          (b) =>
+            b.agent === 'oh1-alpha-assistant' &&
+            b.token === '999:MANAGED_TOKEN',
+        ),
+      )
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

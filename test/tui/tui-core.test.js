@@ -787,7 +787,7 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       const initialView = collectText(
         cfgPlugin.renderMain({ width: 100, height: 30, scope: agentScope }),
       ).join('\n')
-      assert.ok(initialView.includes('receiveAgentMessages'))
+      assert.ok(initialView.includes('Receive Agent Messages'))
       assert.ok(initialView.includes('false  (no events hook)'))
 
       // Toggle via host.getAgentSettings -> creates hook in events/hooks/agent-alpha.yaml
@@ -1128,10 +1128,10 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
         }),
       )
       assert.ok(tgText.includes('Setup Checklist'))
-      assert.ok(tgText.includes('Manager Bot'))
+      assert.ok(tgText.includes('Manager Account'))
       assert.ok(tgText.includes('Account Pairing'))
       assert.ok(tgText.includes('Rooms Supergroup'))
-      assert.ok(tgText.includes('Configured Agents'))
+      assert.ok(tgText.includes('Telegram Agents'))
       assert.ok(!tgText.includes('Configured Bots'))
 
       // `o` opens Setup form
@@ -1142,14 +1142,14 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       stdin.emit('data', '\x1b')
       await new Promise((r) => setImmediate(r))
 
-      // Move cursor to Configured Agents (3 steps down) and Enter -> opens Add Agent form
+      // Move cursor to Telegram Agents (3 steps down) and Enter -> opens Enable Telegram for Agent form
       stdin.emit('data', 'j')
       stdin.emit('data', 'j')
       stdin.emit('data', 'j')
       stdin.emit('data', '\r')
       await new Promise((r) => setImmediate(r))
       assert.equal(tui.state.mode, 'edit')
-      assert.equal(tui.app.ctx.focusedId, 'tgForm_id')
+      assert.equal(tui.app.ctx.focusedId, 'mainPane')
       stdin.emit('data', '\x1b')
       await new Promise((r) => setImmediate(r))
 
@@ -1352,6 +1352,8 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       assert.deepEqual(loader.groupStore.loadGroup('senior-sde').data.peers, [
         'groups',
       ])
+      stdin.emit('data', 'j') // enabled
+      stdin.emit('data', 'j') // idleTimeout
       stdin.emit('data', 'j') // obsidian
       stdin.emit('data', ' ')
       await new Promise((r) => setTimeout(r, 30))

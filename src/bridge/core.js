@@ -35,6 +35,10 @@ const BridgeCore = ({
   getInfo = () => ({}),
   isIdle = () => true,
   runPullCommand = defaultRunPullCommand,
+  idleTimeoutMs = 0,
+  onIdleTimeout = null,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
 } = {}) => {
   let busy = false
   let shuttingDown = false
@@ -44,7 +48,45 @@ const BridgeCore = ({
   let switchingTarget = null
   let externalAbort = false
   let lastResult = null
+  let idleTimer = null
   const queue = []
+
+  const clearIdleTimer = () => {
+    if (idleTimer !== null) {
+      clearTimer(idleTimer)
+      idleTimer = null
+    }
+  }
+
+  const armIdleTimer = () => {
+    clearIdleTimer()
+    if (
+      !idleTimeoutMs ||
+      idleTimeoutMs <= 0 ||
+      shuttingDown ||
+      busy ||
+      midRunCompacting ||
+      contextSwitching ||
+      queue.length > 0 ||
+      !isIdle()
+    ) {
+      return
+    }
+    idleTimer = setTimer(() => {
+      idleTimer = null
+      if (
+        !shuttingDown &&
+        !busy &&
+        !midRunCompacting &&
+        !contextSwitching &&
+        queue.length === 0 &&
+        isIdle()
+      ) {
+        onIdleTimeout?.()
+      }
+    }, idleTimeoutMs)
+    idleTimer?.unref?.()
+  }
 
   const createRun = ({ id = '', op = 'tui', message = '', waiters = [] }) => ({
     id,
@@ -112,6 +154,7 @@ const BridgeCore = ({
   }
 
   const dispatchRun = (item) => {
+    clearIdleTimer()
     activeRun = createRun(item)
     busy = true
     if (!item.pullCommand) {
@@ -132,6 +175,7 @@ const BridgeCore = ({
           const skipped = activeRun
           activeRun = null
           busy = false
+          if (String(message).trim()) activeRun.assistantText = ''
           resolveWaiters(skipped.waiters, {
             ok: true,
             skipped: true,
@@ -141,6 +185,7 @@ const BridgeCore = ({
             isIdleExit: true,
           })
           pumpQueue()
+          armIdleTimer()
           return
         }
         if (
@@ -201,6 +246,7 @@ const BridgeCore = ({
     contextSwitching = false
     switchingTarget = null
     pumpQueue()
+    armIdleTimer()
   }
 
   const onContextSwitchFailed = (err) => {
@@ -225,6 +271,7 @@ const BridgeCore = ({
   }
 
   const enqueue = (item, { front = false } = {}) => {
+    clearIdleTimer()
     if (front) queue.unshift(item)
     else queue.push(item)
   }
@@ -239,6 +286,7 @@ const BridgeCore = ({
   }
 
   const onAgentStart = () => {
+    clearIdleTimer()
     if (!activeRun) activeRun = createRun({ op: 'tui' })
     busy = true
   }
@@ -254,12 +302,14 @@ const BridgeCore = ({
   }
 
   const onToolExecutionEnd = ({ toolName } = {}) => {
+    clearIdleTimer()
     if (!activeRun) return
     activeRun.hadToolUse = true
     if (isEditTool(toolName)) activeRun.hadEdit = true
   }
 
   const onTurnEnd = ({ message } = {}) => {
+    clearIdleTimer()
     if (!activeRun) return
     const text = extractAssistantText(message)
     if (text) activeRun.assistantText = text
@@ -280,6 +330,7 @@ const BridgeCore = ({
       resolveWaiters(finished.waiters, result)
     }
     pumpQueue()
+    armIdleTimer()
   }
 
   const flushQueue = () => {
@@ -533,6 +584,7 @@ const BridgeCore = ({
 
   const shutdown = () => {
     shuttingDown = true
+    clearIdleTimer()
     const errPayload = { ok: false, error: 'Agent session shut down.' }
     if (activeRun) {
       resolveWaiters(activeRun.waiters, errPayload)
@@ -544,6 +596,8 @@ const BridgeCore = ({
     const drained = queue.splice(0, queue.length)
     for (const item of drained) resolveWaiters(item.waiters, errPayload)
   }
+
+  armIdleTimer()
 
   return {
     onAgentStart,

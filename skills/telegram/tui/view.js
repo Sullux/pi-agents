@@ -18,13 +18,13 @@ const buildChecklistItems = ({ state, topics = [] }) => {
   const sgValue = sgOk ? `${state.supergroupChatId}` : 'Unset (for Rooms)'
 
   const agentsOk = state.bots.length > 0
-  const agentsValue = agentsOk ? `${state.bots.length} configured` : 'None yet'
+  const agentsValue = agentsOk ? `${state.bots.length} enabled` : 'None yet'
 
   const items = [
     {
       kind: 'manager',
       ok: mgrOk,
-      label: 'Manager Bot',
+      label: 'Manager Account',
       value: mgrValue,
       actionLabel: mgrOk ? '[o: Edit]' : '[o: Configure]',
       actionColor: '#7aa2f7',
@@ -48,7 +48,7 @@ const buildChecklistItems = ({ state, topics = [] }) => {
     {
       kind: 'agentsHeader',
       ok: agentsOk,
-      label: 'Configured Agents',
+      label: 'Telegram Agents',
       value: agentsValue,
       actionLabel: '[n: Add Agent]',
       actionColor: '#9ece6a',
@@ -138,10 +138,10 @@ const renderAgentSubRow = ({ bot, selected, onSelect, onEdit, onDelete }) => {
       },
       {
         type: 'text',
-        text: `${String(bot.agent || bot.id).padEnd(14)} `,
+        text: `${String(bot.agent || bot.id).padEnd(21)} `,
         fg: selected ? '#7aa2f7' : '#c0caf5',
         bold: selected,
-        width: 15,
+        width: 22,
       },
       {
         type: 'text',
@@ -160,7 +160,7 @@ const renderAgentSubRow = ({ bot, selected, onSelect, onEdit, onDelete }) => {
       },
       {
         type: 'text',
-        text: '[d: Del] ',
+        text: '[d: Remove] ',
         fg: '#f7768e',
         onClick: (_ctx, ev) => {
           ev?.stopPropagation?.()
@@ -219,7 +219,7 @@ const renderTelegramMain = ({
           },
           {
             type: 'text',
-            text: '[w: Mint] ',
+            text: '[n: Add Agent] ',
             fg: '#bb9af7',
             onClick: (_ctx, ev) => {
               ev?.stopPropagation?.()
@@ -237,6 +237,18 @@ const renderTelegramMain = ({
           },
         ],
       },
+      ...(!state.daemonRunning ||
+      (!state.bridge.running && state.bots.length > 0)
+        ? [
+            {
+              type: 'text',
+              text: ` ⚠ ${[!state.daemonRunning ? 'Events Daemon stopped (Overview [s])' : null, !state.bridge.running && state.bots.length > 0 ? 'Bridge stopped ([s] to start)' : null].filter(Boolean).join(' · ')}`,
+              fg: '#e0af68',
+              bg: '#24283b',
+              height: 1,
+            },
+          ]
+        : []),
       {
         type: 'scroll',
         id: 'telegramMainScroll',
@@ -275,7 +287,7 @@ const renderTelegramMain = ({
                 : [
                     {
                       type: 'text',
-                      text: '      (no agents configured — press [n] to add one, or [w] to mint via Manager)',
+                      text: '      (no agents have Telegram enabled — press [n] to enable an agent, or [w] to create a Telegram handle via Manager)',
                       fg: '#565f89',
                     },
                   ]),

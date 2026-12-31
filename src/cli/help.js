@@ -41,14 +41,15 @@ Agents:
   agents.<slug>.env get|set|unset    Inspect or edit agent env variables
 
 Agent Runtime & Control:
-  agents.<slug> start                Start detached background session (--interactive|-i for TTY)
-  agents.<slug> stop [--kill]        Stop an active agent session (SIGTERM / SIGKILL)
+  agents.<slug> enable|disable       Enable/disable wake-on-message (disable also sleeps agent)
+  agents.<slug> start                Pre-warm detached session (--interactive|-i for TTY)
+  agents.<slug> stop [--kill]        Put an awake agent session to sleep (SIGTERM / SIGKILL)
   agents.<slug> reset [--cwd <path>] Rotate to a fresh .jsonl session (keeps history logs)
   agents.<slug> sync                 Re-sync group resource and skill symlinks
   agents.<slug> status               Live runtime + bridge queue status
-  agents.<slug> follow "<msg>"       Queue sequential turn (--context, --await, --stream-events)
-  agents.<slug> steer "<msg>"        Steer active turn mid-flight (--context, --await)
-  agents.<slug> interrupt ["<msg>"]  Abort active turn (& preempt) (--cancel, --context, --await)
+  agents.<slug> follow "<msg>"       Queue sequential turn (auto-wakes if enabled; --context, --await)
+  agents.<slug> steer "<msg>"        Steer active turn mid-flight (auto-wakes if enabled; --context, --await)
+  agents.<slug> interrupt ["<msg>"]  Abort active turn (& wake/preempt if msg given; --cancel, --await)
   agents.<slug> last                 Print last settled assistant response
 
 Contexts & Session Logs (turns/read/search/tail also work directly on agents.<slug>):
@@ -70,6 +71,12 @@ Skills:
   skills.<slug> install [-g]         Symlink bundled skill into profile or global (-g)
   skills.<slug> remove [-g]          Remove installed skill symlink
   agents.<slug>.skills list|add|remove
+
+Profile Services & Boot Autostart:
+  services status                    Show profile service daemons & reboot autostart status
+  services start|stop|restart [id]   Start, stop, or restart configured profile services
+  services up [--foreground]         Bring up configured services (or supervise in foreground)
+  services autostart enable|disable  Enable/disable OS boot autostart (systemd --user / launchd)
 
 Utilities:
   tui                                Launch interactive terminal control plane

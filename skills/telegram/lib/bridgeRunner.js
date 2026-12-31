@@ -154,12 +154,26 @@ const runBridgeForeground = async ({
   return { stop }
 }
 
+const readLogTail = (logPath, fs = defaultFs) => {
+  try {
+    if (!logPath || !fs.existsSync(logPath)) return ''
+    const lines = fs
+      .readFileSync(logPath, 'utf8')
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+    return lines.slice(-3).join(' | ')
+  } catch {
+    return ''
+  }
+}
+
 const startBridgeBackground = async ({
   config,
   scriptPath,
   fs = defaultFs,
   spawnImpl = spawn,
-  timeoutMs = 3000,
+  timeoutMs = 8000,
 } = {}) => {
   const existing = bridgeStatus({ config, fs })
   if (existing.running) {
@@ -177,11 +191,17 @@ const startBridgeBackground = async ({
     config.configPath,
   ]
 
+  let exitedCode = null
   const child = spawnImpl(process.execPath, args, {
     detached: true,
     stdio: ['ignore', outFd, outFd],
     env: process.env,
   })
+  if (typeof child?.on === 'function') {
+    child.on('exit', (code) => {
+      exitedCode = code ?? 1
+    })
+  }
   child.unref()
   fs.closeSync(outFd)
 
@@ -191,11 +211,18 @@ const startBridgeBackground = async ({
     if (cur.running) {
       return { started: true, ...cur }
     }
+    if (exitedCode !== null) {
+      const tail = readLogTail(config.bridgeLogPath, fs)
+      throw new Error(
+        `Telegram bridge exited (${exitedCode})${tail ? `: ${tail}` : ` (see ${config.bridgeLogPath})`}`,
+      )
+    }
     await sleep(60)
   }
 
+  const tail = readLogTail(config.bridgeLogPath, fs)
   throw new Error(
-    `Telegram bridge did not become ready within ${timeoutMs}ms (see ${config.bridgeLogPath})`,
+    `Telegram bridge did not become ready within ${timeoutMs}ms${tail ? `: ${tail}` : ` (see ${config.bridgeLogPath})`}`,
   )
 }
 

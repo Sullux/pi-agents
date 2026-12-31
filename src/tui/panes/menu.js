@@ -75,8 +75,26 @@ const renderMenu = ({
   const menuFocused = state.focusRing === 'menu' && !state.agentsModalOpen
   const cursor = Math.min(Math.max(0, items.length - 1), state.menuCursor)
 
+  const agentDot = (ag) => {
+    const st =
+      ag.lifecycleState ||
+      (ag.enabled === false
+        ? 'disabled'
+        : !ag.running
+          ? 'asleep'
+          : ag.busy || (ag.queuedFollowUps || 0) > 0
+            ? 'active'
+            : 'awake')
+    return st === 'disabled'
+      ? '🔴'
+      : st === 'asleep'
+        ? '🟡'
+        : st === 'active'
+          ? '🔵'
+          : '🟢'
+  }
   const headerTitle = scope.agent
-    ? `${scope.agent.busy ? '◐' : scope.agent.running ? '●' : '○'} ${scope.agent.slug}`
+    ? `${agentDot(scope.agent)} ${scope.agent.slug}`
     : `◈ ${state.profile || 'default'}`
   const headerSub = scope.agent
     ? `${scope.agent.model || 'default'}${scope.agent.contextPct != null ? ` • ${scope.agent.contextPct}%` : ''}`

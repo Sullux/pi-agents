@@ -66,10 +66,23 @@ page groups.finops set discoverable=false 'peers=[groups]'
 page agents.oh1-alpha-assistant set 'peers=[*,finops-lead]'
 ```
 
-## Interactive Console (`page tui`)
+## Wake-on-Message & Sleep Lifecycle
+
+- `enabled: true | false` (default `true`): When enabled, any prompt (`follow`, `steer`, `interrupt "<msg>"`, workflows, Telegram, rooms) wakes the agent if asleep. Disable/enable with `page agents.<slug> disable|enable`.
+- `idleTimeout: 10m` (default `10m`, or `off`): Detached sessions automatically unload to sleep after inactivity while idle.
+
+## Interactive Console (`page tui`) & Profile Services
 
 For visual setup of agents, groups, templates, **Email**, **Telegram**, **Events** workflows, **Timers**, and live sessions:
 
 ```bash
 page tui
+```
+
+Manage profile-wide background daemons (`events daemon`, `events router`, `telegram bridge`, `rooms router`) and reboot autostart in **Overview** (`page tui`) or via CLI:
+
+```bash
+page services status
+page services start
+page services autostart enable    # systemd --user (Linux) or launchd (macOS)
 ```

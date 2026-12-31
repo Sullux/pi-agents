@@ -5,6 +5,7 @@ const {
 } = require('@sullux/event-engine-telegram-plugin/lib/ids')
 const { toSlug } = require('./config')
 const {
+  consumePendingManagedBot,
   persistManagedBot,
   persistPairedUserId,
   telegramJsonCall,
@@ -285,11 +286,25 @@ const RoomTelegramBridge = ({
     }
 
     if (evt.type === 'telegram.managed_bot.updated') {
-      const next = pendingManagedAgents.shift() || {}
+      if (p.error && !p.token) {
+        stderr(`[roomBridge] managed_bot token error: ${p.error}\n`)
+        return { handled: false, error: p.error }
+      }
+      const pending =
+        consumePendingManagedBot({
+          configPath: config.configPath,
+          username: p.username,
+        }) ||
+        pendingManagedAgents.shift() ||
+        {}
       const saved = persistManagedBot({
         configPath: config.configPath,
-        botId: next.botId || p.username || `bot-${p.managedBotUserId}`,
-        agent: next.agent || p.name || p.username || 'assistant',
+        botId:
+          pending.botId ||
+          pending.agent ||
+          p.username ||
+          `bot-${p.managedBotUserId}`,
+        agent: pending.agent || p.name || p.username || 'assistant',
         username: p.username || null,
         token: p.token || '',
       })

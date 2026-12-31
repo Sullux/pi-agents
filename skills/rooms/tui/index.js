@@ -384,6 +384,29 @@ module.exports = (host) => {
               },
             ],
           },
+          ...(() => {
+            const evSock = path.join(getCfg().eventsHome, 'events.sock')
+            const daemonUp = fs.existsSync(evSock)
+            if (daemonUp && (state.router.running || list.length === 0)) {
+              return []
+            }
+            const parts = []
+            if (!daemonUp) parts.push('Events Daemon stopped')
+            if (list.length > 0 && !state.router.running) {
+              parts.push('Rooms Router stopped ([r] to start)')
+            }
+            return parts.length
+              ? [
+                  {
+                    type: 'text',
+                    text: ` ⚠ ${parts.join(' · ')}`,
+                    fg: '#e0af68',
+                    bg: '#24283b',
+                    height: 1,
+                  },
+                ]
+              : []
+          })(),
           {
             type: 'scroll',
             id: 'roomsMainScroll',

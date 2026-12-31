@@ -22,6 +22,10 @@ const PROFILE_ALLOWED_KEYS = new Set([
   'extensions',
   'contextRoots',
   'instructions',
+  'discoverable',
+  'enabled',
+  'idleTimeout',
+  'peers',
   'compaction',
   'env',
 ])

@@ -2,6 +2,7 @@ const { ControlClient } = require('../bridge/client')
 const { resolveControlSocketPath } = require('../bridge/socketPath')
 const { ensureTargetContext } = require('../bridge/ensureContext')
 const { canInteract } = require('../config/peers')
+const { wakeAndConnectAgent } = require('../runtime/wakeAgent')
 const { toSlug } = require('../slug')
 
 const handleControlCommand = async ({
@@ -11,7 +12,9 @@ const handleControlCommand = async ({
   flags,
   loader,
   contextManager,
+  tracker,
   agentsRoot,
+  startImpl,
   clientFactory = ControlClient,
   env = process.env,
   onControlEvent,
@@ -72,8 +75,54 @@ const handleControlCommand = async ({
     }
   }
 
+  const hasPrompt = Boolean(
+    message.trim() || (verb === 'follow' && pullCommand),
+  )
   const socketPath = resolveControlSocketPath({ agentsRoot, agent: agentId })
-  const client = clientFactory({ socketPath })
+  let client = clientFactory({ socketPath })
+
+  if (verb === 'interrupt' && !hasPrompt) {
+    let running = false
+    try {
+      const st = await client.request({ op: 'status' }, { timeoutMs: 300 })
+      running = Boolean(st?.ok)
+    } catch {}
+    if (!running) {
+      if (flags.json) {
+        stdout(
+          JSON.stringify(
+            { ok: true, abortedActive: false, cancelledCount: 0, asleep: true },
+            null,
+            2,
+          ),
+        )
+      } else {
+        stdout(`Agent '${slug}' is already asleep.`)
+      }
+      return 0
+    }
+  } else if (hasPrompt && !flags['no-wake']) {
+    try {
+      const wakeRes = await wakeAndConnectAgent({
+        agentId,
+        flags,
+        loader,
+        contextManager,
+        tracker,
+        agentsRoot,
+        ...(startImpl ? { startImpl } : {}),
+        clientFactory,
+      })
+      if (!wakeRes.ok) {
+        stderr(`Error: ${wakeRes.error}`)
+        return 1
+      }
+      client = wakeRes.client
+    } catch (err) {
+      stderr(`Error: ${err.message}`)
+      return 1
+    }
+  }
 
   let targetContext = null
   if (flags.context) {

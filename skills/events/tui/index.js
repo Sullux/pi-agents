@@ -465,6 +465,9 @@ module.exports = (host) => {
         {
           id: 'events.receiveAgentMessages',
           key: 'receiveAgentMessages',
+          label: 'Receive Agent Messages',
+          description:
+            'Computed status reflecting whether an enabled Events hook routes `coms.interaction.emitted` (`events msg`) to this agent. Toggling updates `events/hooks/` non-destructively.',
           source: 'events',
           value: inbox.enabled,
           statusText,

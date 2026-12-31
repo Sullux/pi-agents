@@ -385,6 +385,31 @@ const hasBridgeTable = (dbPath) => {
   }
 }
 
+const needsManagerSync = (dbPath, telegramConfigPath) => {
+  if (!dbPath || !telegramConfigPath || !fs.existsSync(dbPath)) return false
+  const raw = parseConfigFile(telegramConfigPath)
+  const mgr = raw?.managerBot
+  if (!mgr || (!mgr.token && !mgr.tokenEnv)) return false
+  const mgrId = String(mgr.id || 'manager')
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const tbl = db
+      .prepare(
+        `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'telegram_bots'`,
+      )
+      .get()
+    if (!tbl) return true
+    const row = db
+      .prepare(`SELECT 1 FROM telegram_bots WHERE bot_id = ?`)
+      .get(mgrId)
+    return !row
+  } catch {
+    return false
+  } finally {
+    db.close()
+  }
+}
+
 const ensureTelegramDaemonReady = async ({
   conn,
   telegramConfigPath = null,
@@ -413,7 +438,10 @@ const ensureTelegramDaemonReady = async ({
     if (
       isUds &&
       !noAutostart &&
-      (forceRestart || updated || !hasBridgeTable(conn.dbPath))
+      (forceRestart ||
+        updated ||
+        !hasBridgeTable(conn.dbPath) ||
+        needsManagerSync(conn.dbPath, telegramConfigPath))
     ) {
       try {
         execFileSyncImpl(
