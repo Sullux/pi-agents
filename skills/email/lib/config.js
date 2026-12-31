@@ -59,6 +59,32 @@ const resolveConfigValue = (val, env = process.env) => {
   return val === undefined || val === null ? '' : String(val)
 }
 
+const parseStartDateMs = (raw) => {
+  if (raw === undefined || raw === null || raw === '') return null
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
+  const str = String(raw).trim()
+  if (!str) return null
+  if (/^-?\d{10,16}$/.test(str)) {
+    const n = Number(str)
+    return Number.isFinite(n) ? n : null
+  }
+  const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (dateOnly) {
+    const d = new Date(
+      Number(dateOnly[1]),
+      Number(dateOnly[2]) - 1,
+      Number(dateOnly[3]),
+      0,
+      0,
+      0,
+      0,
+    )
+    return Number.isFinite(d.getTime()) ? d.getTime() : null
+  }
+  const parsed = Date.parse(str)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
 const normalizeAccount = (
   raw = {},
   env = process.env,
@@ -113,12 +139,14 @@ const normalizeAccount = (
     Array.isArray(raw.folders) && raw.folders.length > 0
       ? raw.folders
       : ['INBOX']
+  const startDate = parseStartDateMs(raw.startDate)
 
   return {
     id,
     name: raw.name || emailAddress,
     emailAddress,
     ...(raw.agent ? { agent: String(raw.agent) } : {}),
+    ...(startDate !== null ? { startDate } : {}),
     folders,
     draftsFolder: raw.draftsFolder || 'Drafts',
     allowSend: Boolean(raw.allowSend),

@@ -9,6 +9,8 @@ Multi-folder IMAP/SMTP email archive and safety-gated agent bridge hosted on the
 
 Account credentials live in `<profile>/.page/email/config.yaml` (override with `--config` or `PAGE_EMAIL_CONFIG`). Running `email` automatically registers `<profile>/.page/email/config.yaml` and the triage plugin with `<profile>/.page/events/config.yaml` and ensures the `events` daemon is running.
 
+> **CLI Invocation**: Inside `page`, `email` is already on your `$PATH`. Outside the `page` suite, add `<SKILL_DIR>/bin` to your `$PATH` (or tell your human they can symlink it once with `<SKILL_DIR>/scripts/install-bin.sh` into `~/.local/bin`); if `email` is not found, invoke `node <SKILL_DIR>/scripts/email.js ...` directly.
+
 ## Core Safety Model
 
 - **Allowlist fast-path**: Senders/domains on `email allowlist` trigger `email.allowed` immediately so subscribed inbox agents receive them in `Email: <account>`.

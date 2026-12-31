@@ -92,4 +92,52 @@ describe('agentSession (persistent Pi launcher)', () => {
     )
     assert.notEqual(env.PI_AUTO_EXIT, '1')
   })
+
+  it('appends <skill>/bin directories to agent PATH and supports symlinked bin wrappers', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-skill-bin-'))
+    try {
+      const home = path.join(tmp, 'agent-home')
+      const fakeGlobalHome = path.join(tmp, 'user-home')
+      const skillA = path.join(tmp, 'skills-src', 'alpha-skill')
+      const skillB = path.join(tmp, 'skills-src', 'beta-skill')
+      fs.mkdirSync(path.join(skillA, 'bin'), { recursive: true })
+      fs.mkdirSync(path.join(skillB, 'bin'), { recursive: true })
+      fs.mkdirSync(path.join(home, '.agents', 'skills'), { recursive: true })
+      fs.symlinkSync(
+        skillA,
+        path.join(home, '.agents', 'skills', 'alpha-skill'),
+        'dir',
+      )
+
+      const env = resolveChildEnv({
+        agent: 'Alpha',
+        home,
+        socketPath: '/tmp/alpha.sock',
+        skills: [skillB],
+        homeDir: fakeGlobalHome,
+        env: { PATH: '/usr/bin:/bin' },
+      })
+
+      const parts = env.PATH.split(path.delimiter)
+      assert.equal(parts[0], '/usr/bin')
+      assert.equal(parts[1], '/bin')
+      assert.ok(parts.includes(fs.realpathSync(path.join(skillB, 'bin'))))
+      assert.ok(parts.includes(fs.realpathSync(path.join(skillA, 'bin'))))
+
+      // Verify symlinked bundled skill bin wrapper resolves realpath cleanly
+      const localBin = path.join(tmp, 'local-bin')
+      fs.mkdirSync(localBin, { recursive: true })
+      const repoEmailBin = path.resolve(
+        __dirname,
+        '../../skills/email/bin/email',
+      )
+      const linkedBin = path.join(localBin, 'email')
+      fs.symlinkSync(repoEmailBin, linkedBin)
+      const { execFileSync } = require('node:child_process')
+      const out = execFileSync(linkedBin, ['--help'], { encoding: 'utf8' })
+      assert.match(out, /Usage: email <command>/)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

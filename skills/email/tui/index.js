@@ -101,7 +101,7 @@ module.exports = (host) => {
     if (!state.form) return
     const f = FORM_FIELDS[state.form.fieldIdx]
     const inputId =
-      f.kind === 'text' || f.kind === 'password'
+      f.kind === 'text' || f.kind === 'password' || f.kind === 'date'
         ? `emailForm_${f.key}`
         : 'mainPane'
     host.enterEditMode?.(inputId, {
@@ -115,7 +115,7 @@ module.exports = (host) => {
   const saveForm = () => {
     const form = state.form
     if (!form) return
-    const res = buildAccountPayload(form)
+    const res = buildAccountPayload(form, { dateField: host.dateField })
     if (res.error) {
       form.error = res.error
       host.redraw()
@@ -181,7 +181,11 @@ module.exports = (host) => {
     const rawAcct = acct
       ? rawList.find((a) => (a.id || a.emailAddress) === acct.id) || null
       : null
-    state.form = createAccountForm({ acct, rawAcct })
+    state.form = createAccountForm({
+      acct,
+      rawAcct,
+      dateField: host.dateField,
+    })
     syncFormFocus()
   }
 
@@ -282,6 +286,7 @@ module.exports = (host) => {
       if (state.form) {
         return renderAccountForm({
           form: state.form,
+          dateField: host.dateField,
           onSelectField: (idx) => {
             state.form.fieldIdx = idx
             syncFormFocus()

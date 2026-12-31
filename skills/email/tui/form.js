@@ -4,6 +4,45 @@ const {
   renderEnvInputRow,
 } = require('./envField')
 
+const pad2 = (x) => String(x).padStart(2, '0')
+
+const fallbackFormatDate = (ms, { includeTime = true } = {}) => {
+  if (ms === null || ms === undefined || ms === '') return ''
+  const n = Number(ms)
+  if (!Number.isFinite(n)) return ''
+  const d = new Date(n)
+  if (Number.isNaN(d.getTime())) return ''
+  const datePart = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  return includeTime
+    ? `${datePart} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+    : datePart
+}
+
+const fallbackParseDate = (raw) => {
+  const trimmed = String(raw ?? '').trim()
+  if (!trimmed) return { ok: true, value: null }
+  if (/^-?\d{10,16}$/.test(trimmed)) return { ok: true, value: Number(trimmed) }
+  const dOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (dOnly) {
+    const d = new Date(
+      Number(dOnly[1]),
+      Number(dOnly[2]) - 1,
+      Number(dOnly[3]),
+      0,
+      0,
+      0,
+      0,
+    )
+    return Number.isFinite(d.getTime())
+      ? { ok: true, value: d.getTime() }
+      : { ok: false, error: `Invalid date '${trimmed}'.` }
+  }
+  const ms = Date.parse(trimmed)
+  return Number.isFinite(ms)
+    ? { ok: true, value: ms }
+    : { ok: false, error: `Invalid date '${trimmed}'.` }
+}
+
 const FORM_FIELDS = [
   { key: 'id', label: 'Account ID', kind: 'text', placeholder: 'e.g. work' },
   {
@@ -12,6 +51,13 @@ const FORM_FIELDS = [
     kind: 'text',
     allowEnv: true,
     placeholder: 'alice@example.com',
+  },
+  {
+    key: 'startDate',
+    label: 'Start Date',
+    kind: 'date',
+    includeTime: true,
+    placeholder: 'YYYY-MM-DD HH:MM (blank = all)',
   },
   { key: 'allowSend', label: 'Allow Send', kind: 'bool' },
   {
@@ -72,8 +118,15 @@ const FORM_FIELDS = [
   },
 ]
 
-const createAccountForm = ({ acct = null, rawAcct = null }) => {
+const createAccountForm = ({
+  acct = null,
+  rawAcct = null,
+  dateField = null,
+  now = Date.now,
+} = {}) => {
   const src = rawAcct || acct || {}
+  const fmt = dateField?.formatEpochDate || fallbackFormatDate
+  const initialStartMs = !acct ? now() : (src.startDate ?? null)
   return {
     isNew: !acct,
     origId: acct?.id || null,
@@ -81,6 +134,7 @@ const createAccountForm = ({ acct = null, rawAcct = null }) => {
     fieldIdx: 0,
     id: parseFieldState(src.id),
     emailAddress: parseFieldState(src.emailAddress || src.address),
+    startDate: fmt(initialStartMs, { includeTime: true }),
     allowSend: Boolean(src.allowSend),
     imapHost: parseFieldState(src.imap?.host),
     imapPort: parseFieldState(src.imap?.port, '993'),
@@ -94,14 +148,24 @@ const createAccountForm = ({ acct = null, rawAcct = null }) => {
   }
 }
 
-const buildAccountPayload = (form) => {
+const buildAccountPayload = (form, { dateField = null } = {}) => {
   const id = String(form.id?.value || '').trim()
   const emailAddress = serializeFieldState(form.emailAddress)
   if (!id || !emailAddress) {
     return { error: 'Account ID and Email are required.' }
   }
+  const parseDate = dateField?.parseDateInput || fallbackParseDate
+  const parsedStart = parseDate(form.startDate)
+  if (!parsedStart.ok) {
+    return { error: parsedStart.error }
+  }
   const orig = { ...(form.origRaw || {}) }
   delete orig.agent
+  if (parsedStart.value !== null) {
+    orig.startDate = parsedStart.value
+  } else {
+    delete orig.startDate
+  }
   const imap = {
     ...(orig.imap || {}),
     host: serializeFieldState(form.imapHost),
@@ -130,6 +194,7 @@ const buildAccountPayload = (form) => {
 
 const renderAccountForm = ({
   form,
+  dateField = null,
   onSelectField,
   onToggleMode,
   onSave,
@@ -171,6 +236,41 @@ const renderAccountForm = ({
           inner: [
             ...FORM_FIELDS.map((f, idx) => {
               const active = idx === form.fieldIdx
+              if (f.kind === 'date') {
+                if (dateField?.renderDateInputRow) {
+                  return dateField.renderDateInputRow({
+                    label: f.label,
+                    value: form[f.key],
+                    inputId: `emailForm_${f.key}`,
+                    active,
+                    includeTime: f.includeTime !== false,
+                    timeZone: f.timeZone || null,
+                    placeholder: f.placeholder,
+                    onSelect: () => onSelectField(idx),
+                    onChange: (value) => {
+                      form[f.key] = value
+                      form.error = null
+                    },
+                    onSubmit: onSave,
+                  })
+                }
+                return renderEnvInputRow({
+                  field: f,
+                  fieldState: {
+                    mode: 'text',
+                    value: String(form[f.key] || ''),
+                  },
+                  inputId: `emailForm_${f.key}`,
+                  active,
+                  onSelect: () => onSelectField(idx),
+                  onChange: (value) => {
+                    form[f.key] = value
+                    form.error = null
+                  },
+                  onToggleMode: () => {},
+                  onSubmit: onSave,
+                })
+              }
               if (f.kind === 'text' || f.kind === 'password') {
                 return renderEnvInputRow({
                   field: f,

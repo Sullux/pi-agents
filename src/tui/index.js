@@ -10,6 +10,7 @@ const {
   resolveProfileRoot,
 } = require('./plugins')
 const { openInEditorAsync } = require('./editor')
+const dateField = require('./dateField')
 const { buildCoreActions, KeyRouter, focusIdForRing } = require('./keymap')
 const { TuiRuntime } = require('./runtime')
 const { buildRootView } = require('./view')
@@ -194,6 +195,7 @@ const createPageTui = ({
       redraw()
     },
     openModelPicker,
+    dateField,
     exitEditMode: () => {
       state.onCancelEdit = null
       state.onEditKey = null

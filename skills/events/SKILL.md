@@ -11,6 +11,8 @@ Profile-scoped `@sullux/event-engine-daemon` + `@sullux/event-engine-api-plugin`
 - `@sullux/event-engine-communications-plugin` (`coms.channel`, `coms.conversation`, `coms.interaction`, `coms.draft`, FTS5)
 - Optional `@sullux/event-engine-email-plugin` and custom plugins declared in `events/config.yaml`.
 
+> **CLI Invocation**: Inside `page`, `events` is already on your `$PATH`. Outside the `page` suite, add `<SKILL_DIR>/bin` to your `$PATH` (or tell your human they can symlink it once with `<SKILL_DIR>/scripts/install-bin.sh` into `~/.local/bin`); if `events` is not found, invoke `node <SKILL_DIR>/scripts/events.js ...` directly.
+
 ## Commands
 
 ```bash

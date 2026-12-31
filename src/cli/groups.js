@@ -207,15 +207,44 @@ const handleGroupEntity = ({
     }
     try {
       const patch = parseInlineYaml(args)
-      const existing = store.loadGroup(slug)?.data || {}
+      let targetSlug = slug
+      if (patch.name !== undefined && loader.renameGroup) {
+        const renamed = loader.renameGroup(slug, patch.name)
+        targetSlug = renamed.slug
+      }
+      const existing = store.loadGroup(targetSlug)?.data || {}
       const next = { ...existing, ...patch }
-      const saved = store.saveGroup(slug, next)
+      const saved = store.saveGroup(targetSlug, next)
       const synced = syncAllAgents(loader)
       if (flags.json) {
         stdout(JSON.stringify({ ok: true, ...saved, synced }, null, 2))
         return 0
       }
       stdout(`Updated group '${saved.slug}' (${saved.yamlPath})`)
+      return 0
+    } catch (err) {
+      stderr(`Error: ${err.message}`)
+      return 1
+    }
+  }
+
+  if (verb === 'rename') {
+    const newName = args.join(' ').trim()
+    if (!newName) {
+      stderr(`Usage: page groups.${slug} rename <new-name> [--json]`)
+      return 1
+    }
+    try {
+      const res = loader.renameGroup(slug, newName)
+      if (flags.json) {
+        stdout(JSON.stringify({ ok: true, ...res }, null, 2))
+        return 0
+      }
+      stdout(
+        res.renamed
+          ? `Renamed group '${res.oldSlug}' -> '${res.slug}' (${res.yamlPath})`
+          : `Updated group '${res.slug}' name to '${res.data.name}'`,
+      )
       return 0
     } catch (err) {
       stderr(`Error: ${err.message}`)
@@ -238,7 +267,7 @@ const handleGroupEntity = ({
     return 0
   }
 
-  stderr(`Usage: page groups.${slug} <get|set|remove> ...`)
+  stderr(`Usage: page groups.${slug} <get|set|rename|remove> ...`)
   return 1
 }
 

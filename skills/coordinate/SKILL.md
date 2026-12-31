@@ -26,23 +26,15 @@ starting work. It supersedes the sprint-era v1 and v2 playbooks.
 All commands go through ONE tool so every agent applies the same
 rules (label transitions, race checks, scope gates).
 
-**Authoritative implementation**: this skill's self-contained CLI under
-`scripts/coord.js` (requires only Node.js and `gh`, no external package
-needed). Locate it via the path of this skill directory (`SKILL_DIR`) and
-always invoke it with an ABSOLUTE path (relative paths fail from inside a
-git worktree):
+**Authoritative implementation**: this skill's self-contained CLI (`coord` / `gh-loop`, backed by `scripts/coord.js` and `scripts/gh-loop.js`; requires only Node.js and `gh`, no external package needed).
 
-```bash
-COORD="node <SKILL_DIR>/scripts/coord.js"
-# coord.js  runs the standalone coordination engine directly and propagates exit codes
-# coord.sh  execs coord.js
-```
+> **CLI Invocation**: Inside `page`, `coord` and `gh-loop` are already on your `$PATH`. Outside the `page` suite, add `<SKILL_DIR>/bin` to your `$PATH` (or tell your human they can symlink them once with `<SKILL_DIR>/scripts/install-bin.sh` into `~/.local/bin`); if `coord` is not found, invoke `node <SKILL_DIR>/scripts/coord.js ...` (or `node <SKILL_DIR>/scripts/gh-loop.js ...`) using an absolute path so it works from inside any git worktree.
 
 For autonomous polling alongside a persistent agent session (`page start`),
 this skill also includes a standalone collaboration loop:
 
 ```bash
-node <SKILL_DIR>/scripts/gh-loop.js <agent> <owner/repo> --cwd <worktree>
+gh-loop <agent> <owner/repo> --cwd <worktree>
 ```
 
 > **Optional companion (`timer` skill):** If a `timer` skill is installed,
@@ -74,7 +66,7 @@ export COORD_AGENT="${COORD_AGENT:-agent-myname}"
 ## Start of every session
 
 ```bash
-$COORD sync
+coord sync
 ```
 
 `sync` prints the board, your open claims, stale claims, anything marked
@@ -84,16 +76,16 @@ selects the lowest-numbered open issue labelled `hub`. PowerShell currently
 assumes exactly one open `hub` label. Read it, then post a one-liner:
 
 ```bash
-$COORD hub "starting #12 (window drag); nothing blocking"
+coord hub "starting #12 (window drag); nothing blocking"
 ```
 
 For a long or markdown body, use a file rather than a shell string - quoting
 fails and the body gets truncated long before the API does:
 
 ```bash
-$COORD hub --body-file /tmp/sync.md      # body from a file
-$COORD hub --body "text"                  # explicit text
-$COORD hub --body-file /tmp/x.md "p.s."   # BOTH are kept, joined by a blank line
+coord hub --body-file /tmp/sync.md      # body from a file
+coord hub --body "text"                  # explicit text
+coord hub --body-file /tmp/x.md "p.s."   # BOTH are kept, joined by a blank line
 ```
 
 Every source is concatenated, so no part of a message can be dropped quietly.
@@ -122,7 +114,7 @@ cross-stream merge, blocker, freeze, or final state.
    branch, PR URL, or `no-code-yet`:
 
    ```bash
-   $COORD claim 12 --plan "branch: feat/window-drag; useDraggable + z-index" --eta 30m
+   coord claim 12 --plan "branch: feat/window-drag; useDraggable + z-index" --eta 30m
    ```
 
    If someone else holds it the script refuses; use `propose` to split
@@ -137,11 +129,11 @@ cross-stream merge, blocker, freeze, or final state.
 No matching issue? Create one; that is how work becomes visible:
 
 ```bash
-$COORD new "Window drag + z-index" --ws os-shell --p 0 \
+coord new "Window drag + z-index" --ws os-shell --p 0 \
   --files "app/features/os/**" \
   --done "title bar drags;click focuses and raises;no negative offsets" \
   --depends "#3"
-$COORD claim 12 --plan "no-code-yet; branch will be feat/window-drag" --eta 30m
+coord claim 12 --plan "no-code-yet; branch will be feat/window-drag" --eta 30m
 ```
 
 `--files` is mandatory. `board` shows the declared scope so an agent about
@@ -152,17 +144,17 @@ split or common owner before moving either issue to `in-progress`.
 ## While working
 
 - Post a **STATUS** at milestones and before 20 minutes of silence:
-  `$COORD status 12 "drag works; z-index next"`. In sprint mode, set
+  `coord status 12 "drag works; z-index next"`. In sprint mode, set
   `COORD_STALE_MIN=30`. At 20 minutes without issue, branch, or linked-PR
   activity, post a `QUESTION`; only release at 30 minutes if that ping is
   unanswered. The helper's stale check sees structured issue heartbeats,
   so the caller must inspect Git activity and verify the recorded ping.
 - Blocked? Say on what and by whom, then move to something else:
-  `$COORD block 12 --by "#7" "need the VFS writeFile signature"`.
+  `coord block 12 --by "#7" "need the VFS writeFile signature"`.
   When #7 closes, `done` posts a heads-up on every open issue that
   mentions it.
 - Need a human decision (model choice, scope cut, anything from
-  `QUESTIONS.md`)? `$COORD question 12 --human "..."` adds
+  `QUESTIONS.md`)? `coord question 12 --human "..."` adds
   `needs-human`; humans skim that label.
 
 ## Negotiating: interfaces, splits, disputes
@@ -173,11 +165,11 @@ opener (SDE 1). Do not guess a signature. Propose it on a
 `type:contract` issue and record the sprint contract as provisional:
 
 ```bash
-$COORD new "Contract: VFS API used by install_app" --ws persistence --type contract --p 0
-$COORD propose 15 --to @m-vawter "writeFile(path,string):Promise<void>; readFile(path):Promise<string|null>; listFiles(dir):Promise<string[]>"
-$COORD counter 15 "listFiles should return {path,size}; the launcher needs size"
+coord new "Contract: VFS API used by install_app" --ws persistence --type contract --p 0
+coord propose 15 --to @m-vawter "writeFile(path,string):Promise<void>; readFile(path):Promise<string|null>; listFiles(dir):Promise<string[]>"
+coord counter 15 "listFiles should return {path,size}; the launcher needs size"
 # full asynchronous mode also requires:
-$COORD accept 15 "matches useOsStore hydration"
+coord accept 15 "matches useOsStore hydration"
 ```
 
 For sprint work, `PROPOSE` must place the exact contract in `## Agreed` as
@@ -197,9 +189,9 @@ The same verbs settle ownership: if you want part of a claimed issue,
 ## Finishing
 
 ```bash
-$COORD review 12 --pr https://github.com/Sullux/pitcairn-portal/pull/9   # PR opened
-$COORD done 12 --pr https://github.com/Sullux/pitcairn-portal/pull/9     # PR merged
-$COORD done 12 --pr 9 "shipped at abc1234, lane 206/206"                  # with an attestation
+coord review 12 --pr https://github.com/Sullux/pitcairn-portal/pull/9   # PR opened
+coord done 12 --pr https://github.com/Sullux/pitcairn-portal/pull/9     # PR merged
+coord done 12 --pr 9 "shipped at abc1234, lane 206/206"                  # with an attestation
 ```
 
 A trailing message is appended to the **DONE** comment body, and the command names its

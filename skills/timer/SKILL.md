@@ -9,6 +9,8 @@ Persistent, event-sourced timers and cron schedules powered by `@sullux/event-en
 
 By default, `timer` emits schedule events directly to the active profile's `events` daemon (`events` runs `@sullux/event-engine-schedules-plugin` and dispatches `timer.follow.requested` / `timer.exec.requested` / custom `--event` triggers with zero separate polling daemon). Use `--db <path>` or `--standalone` for isolated local SQLite mode.
 
+> **CLI Invocation**: Inside `page`, `timer` is already on your `$PATH`. Outside the `page` suite, add `<SKILL_DIR>/bin` to your `$PATH` (or tell your human they can symlink it once with `<SKILL_DIR>/scripts/install-bin.sh` into `~/.local/bin`); if `timer` is not found, invoke `node <SKILL_DIR>/scripts/timer.js ...` directly.
+
 ## Commands
 
 ```bash

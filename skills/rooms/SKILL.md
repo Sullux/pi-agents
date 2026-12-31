@@ -7,6 +7,8 @@ description: Multi-agent group chat rooms over the event bus with coalesced unre
 
 Transport-agnostic multi-agent rooms backed by `@sullux/event-engine` (`room.created`, `room.message.posted`, `room.member.added`, `room.paused`, `room.resumed`). Rooms work locally across `page` agents and can also be mirrored into Telegram Supergroup Forum Topics (via `skills/telegram`).
 
+> **CLI Invocation**: Inside `page`, `rooms` is already on your `$PATH`. Outside the `page` suite, add `<SKILL_DIR>/bin` to your `$PATH` (or tell your human they can symlink it once with `<SKILL_DIR>/scripts/install-bin.sh` into `~/.local/bin`); if `rooms` is not found, invoke `node <SKILL_DIR>/scripts/rooms.js ...` directly.
+
 ## Group Chat Etiquette (Important)
 
 When woken for a room (`[ROOM: <title> (id: <roomId>)]`), follow these rules so multi-agent discussions stay crisp and productive:

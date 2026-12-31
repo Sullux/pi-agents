@@ -1,5 +1,6 @@
 const { spawn } = require('node:child_process')
 const defaultFs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const {
   DEFAULT_QW_COMPACT_PERCENT,
@@ -98,11 +99,67 @@ const buildPiArgs = ({
   return args
 }
 
+const collectSkillDirsInBase = (baseDir, fs = defaultFs) => {
+  if (!baseDir || !fs.existsSync?.(baseDir) || !fs.readdirSync) return []
+  const dirs = []
+  try {
+    for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
+      const full = path.join(baseDir, entry.name)
+      try {
+        if (fs.statSync(full).isDirectory()) dirs.push(full)
+      } catch {}
+    }
+  } catch {}
+  return dirs
+}
+
+const resolveSkillBinDirs = ({
+  skills = [],
+  home,
+  cwd,
+  homeDir = os.homedir(),
+  fs = defaultFs,
+} = {}) => {
+  const candidateSkillDirs = [
+    ...skills,
+    ...collectSkillDirsInBase(
+      home ? path.join(home, '.agents', 'skills') : null,
+      fs,
+    ),
+    ...collectSkillDirsInBase(
+      cwd && cwd !== home ? path.join(cwd, '.agents', 'skills') : null,
+      fs,
+    ),
+    ...collectSkillDirsInBase(path.join(homeDir, '.agents', 'skills'), fs),
+    ...collectSkillDirsInBase(path.join(homeDir, '.pi', 'agent', 'skills'), fs),
+  ].filter(Boolean)
+
+  const bins = []
+  const seen = new Set()
+  for (const skillDir of candidateSkillDirs) {
+    const binDir = path.join(skillDir, 'bin')
+    try {
+      if (fs.existsSync?.(binDir) && fs.statSync(binDir).isDirectory()) {
+        const resolved = fs.realpathSync
+          ? fs.realpathSync(binDir)
+          : path.resolve(binDir)
+        if (!seen.has(resolved)) {
+          seen.add(resolved)
+          bins.push(resolved)
+        }
+      }
+    } catch {}
+  }
+  return bins
+}
+
 const resolveChildEnv = ({
   agent,
   home,
+  cwd,
   socketPath,
   model,
+  skills = [],
   env = {},
   compactPercent,
   compactTokens,
@@ -111,6 +168,8 @@ const resolveChildEnv = ({
   contextRoots = [],
   promptFiles = [],
   instructions = [],
+  homeDir = os.homedir(),
+  fs = defaultFs,
 }) => {
   const activeModel = model || 'qw/qwen4-max'
   const isQwModel = String(activeModel).startsWith('qw/')
@@ -151,6 +210,23 @@ const resolveChildEnv = ({
     percent: resolvedPercent,
   })
 
+  const basePath = env.PATH !== undefined ? env.PATH : process.env.PATH || ''
+  const pathParts = String(basePath).split(path.delimiter).filter(Boolean)
+  const pathSeen = new Set(pathParts)
+  for (const binDir of resolveSkillBinDirs({
+    skills,
+    home,
+    cwd,
+    homeDir,
+    fs,
+  })) {
+    if (!pathSeen.has(binDir)) {
+      pathSeen.add(binDir)
+      pathParts.push(binDir)
+    }
+  }
+  const mergedPath = pathParts.join(path.delimiter)
+
   return {
     ...process.env,
     ...(isQwModel &&
@@ -159,6 +235,7 @@ const resolveChildEnv = ({
       ? { COMPACT_PERCENT: String(DEFAULT_QW_COMPACT_PERCENT) }
       : {}),
     ...env,
+    ...(mergedPath ? { PATH: mergedPath } : {}),
     ...(resolvedPercent !== undefined
       ? { COMPACT_PERCENT: String(resolvedPercent) }
       : {}),
@@ -287,8 +364,10 @@ const startAgentSession = async ({
   const childEnv = resolveChildEnv({
     agent,
     home,
+    cwd: context?.cwd,
     socketPath,
     model,
+    skills,
     env,
     compactPercent,
     compactTokens,
@@ -297,6 +376,7 @@ const startAgentSession = async ({
     contextRoots,
     promptFiles,
     instructions,
+    fs,
   })
 
   if (!interactive) {
@@ -352,6 +432,7 @@ const startAgentSession = async ({
 
 module.exports = {
   resolveAgentContext,
+  resolveSkillBinDirs,
   buildPiArgs,
   resolveChildEnv,
   spawnDetachedSupervisor,

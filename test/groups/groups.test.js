@@ -195,4 +195,125 @@ describe('groups, logical shared resources, prompt injection, and 1-session rota
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('renames group directories, updates name, migrates agent/profile/template refs, and guards collisions/global groups', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-group-rename-'))
+    const homeDir = path.join(tmp, 'home')
+    const vaultDir = path.join(tmp, 'vault')
+    fs.mkdirSync(vaultDir, { recursive: true })
+    try {
+      const loader = ConfigLoader({ homeDir })
+      loader.groupStore.setResource('vault', vaultDir)
+      const g1 = loader.groupStore.saveGroup('Senior SDE', {
+        name: 'Senior SDE',
+        resources: ['vault'],
+        prompts: ['AGENTS.md'],
+      })
+      fs.writeFileSync(path.join(g1.dir, 'AGENTS.md'), '# Senior SDE\n', 'utf8')
+      loader.groupStore.saveGroup('Other Team', { name: 'Other Team' })
+
+      // Global group outside active profile
+      const globalGroupDir = path.join(
+        homeDir,
+        '.config',
+        'page',
+        'groups',
+        'global-grp',
+      )
+      fs.mkdirSync(globalGroupDir, { recursive: true })
+      fs.writeFileSync(
+        path.join(globalGroupDir, 'group.yaml'),
+        'name: Global Group\n',
+        'utf8',
+      )
+
+      loader.agent.create('Alpha')
+      loader.mergeAgentSettings('alpha', {
+        groups: ['senior-sde', 'other-team'],
+      })
+      loader.mergeProfileSettings(loader.activeProfileName, {
+        groups: ['senior-sde'],
+      })
+
+      const tplDir = path.join(loader.agentsRoot, '.page', 'templates')
+      fs.mkdirSync(tplDir, { recursive: true })
+      const tplFile = path.join(tplDir, 'dev.yaml')
+      fs.writeFileSync(tplFile, 'groups:\n  - senior-sde\n', 'utf8')
+
+      // Rename to new slug
+      const res = loader.renameGroup('senior-sde', 'Principal Engineers')
+      assert.equal(res.renamed, true)
+      assert.equal(res.oldSlug, 'senior-sde')
+      assert.equal(res.slug, 'principal-engineers')
+      assert.equal(res.data.name, 'Principal Engineers')
+      assert.equal(fs.existsSync(g1.dir), false)
+      assert.equal(fs.existsSync(path.join(res.dir, 'AGENTS.md')), true)
+      assert.deepEqual(res.updatedAgents, ['alpha'])
+      assert.equal(res.updatedProfile, true)
+      assert.deepEqual(res.updatedTemplates, [tplFile])
+
+      assert.deepEqual(loader.agent.load('alpha').groups, [
+        'principal-engineers',
+        'other-team',
+      ])
+      assert.deepEqual(
+        loader.loadProfileSettings(loader.activeProfileName).data.groups,
+        ['principal-engineers'],
+      )
+      assert.match(fs.readFileSync(tplFile, 'utf8'), /principal-engineers/)
+      assert.equal(
+        fs
+          .lstatSync(path.join(loader.agentsRoot, 'alpha', 'vault'))
+          .isSymbolicLink(),
+        true,
+      )
+
+      // Same-slug casing update does not error or move directory
+      const sameSlug = loader.renameGroup(
+        'principal-engineers',
+        'PRINCIPAL Engineers',
+      )
+      assert.equal(sameSlug.renamed, false)
+      assert.equal(sameSlug.slug, 'principal-engineers')
+      assert.equal(sameSlug.data.name, 'PRINCIPAL Engineers')
+
+      // Collision rejected
+      assert.throws(
+        () => loader.renameGroup('principal-engineers', 'Other Team'),
+        /already exists/,
+      )
+
+      // Global group rename rejected from profile
+      assert.throws(
+        () => loader.renameGroup('global-grp', 'Renamed Global'),
+        /defined outside the active profile/,
+      )
+
+      // CLI rename + set name=
+      const out = []
+      const cli = Cli({
+        homeDir,
+        stdout: (s) => out.push(s),
+        stderr: () => {},
+      })
+      assert.equal(
+        await cli.run([
+          'groups.principal-engineers',
+          'rename',
+          'Distinguished Eng',
+          '--json',
+        ]),
+        0,
+      )
+      const cliRes = JSON.parse(out.join('\n'))
+      assert.equal(cliRes.slug, 'distinguished-eng')
+      assert.equal(cliRes.data.name, 'Distinguished Eng')
+      assert.deepEqual(loader.agent.load('alpha').groups, [
+        'distinguished-eng',
+        'other-team',
+      ])
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

@@ -9,6 +9,8 @@ Mobile control plane for persistent `page` agents over per-agent Telegram bots, 
 
 Bot tokens, allowlisted Telegram user IDs, and agent mappings live in `<profile>/.page/telegram/config.yaml` (override with `--config` or `PAGE_TELEGRAM_CONFIG`).
 
+> **CLI Invocation**: Inside `page`, `telegram` is already on your `$PATH`. Outside the `page` suite, add `<SKILL_DIR>/bin` to your `$PATH` (or tell your human they can symlink it once with `<SKILL_DIR>/scripts/install-bin.sh` into `~/.local/bin`); if `telegram` is not found, invoke `node <SKILL_DIR>/scripts/telegram.js ...` directly.
+
 ## Features & Architecture
 
 - **Strict User Allowlist**: `@sullux/event-engine-telegram-plugin` drops inbound updates from non-allowlisted `allowedUserIds` before any `coms.*` event enters the bus, and guards outbound DMs against non-allowlisted user IDs.

@@ -23,7 +23,8 @@ Groups & Shared Resources:
   groups list                        List profile/global groups
   groups add "<name>"                Create a new group folder + group.yaml
   groups sync                        Sync all agent resource & skill symlinks
-  groups.<slug> get|set|remove       Inspect, merge YAML into, or delete a group
+  groups.<slug> get|set|rename|remove
+                                     Inspect, edit, rename, or delete a group
   resources list                     List registered logical resources
   resources set <name> <path>        Map logical resource name to a disk path
   resources remove <name>            Unregister a logical resource

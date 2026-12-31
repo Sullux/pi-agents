@@ -16,7 +16,7 @@ const {
   unsetProfileSettings,
 } = require('./profileMutate')
 const { parseEnv } = require('./env')
-const { GroupStore, syncAgentLinks } = require('../groups')
+const { GroupStore, GroupRenamer, syncAgentLinks } = require('../groups')
 
 const ConfigLoader = ({
   fs: fsImpl = fs,
@@ -100,6 +100,33 @@ const ConfigLoader = ({
     })
   }
 
+  const loadProfileSettings = (profileRef) => {
+    const p = profileMgr.getProfile(profileRef)
+    if (!p) return null
+    return loadProfileYaml({ fs: fsImpl, profilePath: p.path })
+  }
+
+  const mergeProfile = (profileRef, patchInput) =>
+    mergeProfileSettings({
+      fs: fsImpl,
+      profileMgr,
+      profileRef,
+      patchInput,
+    })
+
+  const renameGroup = GroupRenamer({
+    fs: fsImpl,
+    groupStore,
+    agent,
+    agentsRoot,
+    activeProfile,
+    mergeAgentSettings: (agentName, patchInput) =>
+      mergeAgentSettings({ agentConfig: agent, agentName, patchInput }),
+    mergeProfileSettings: mergeProfile,
+    loadProfileSettings,
+    syncAgentLinks: syncAgentResourcesAndSkills,
+  })
+
   return {
     getSystemConfig: system.load,
     saveSystemConfig: system.save,
@@ -110,6 +137,7 @@ const ConfigLoader = ({
     agent,
     settings,
     groupStore,
+    renameGroup,
     syncAgentLinks: syncAgentResourcesAndSkills,
     resolveAgentSettings: (agentName, overrideFlags = flags) =>
       settings.resolveAgentSettings(agentName, overrideFlags),
@@ -119,18 +147,8 @@ const ConfigLoader = ({
       mergeAgentSettings({ agentConfig: agent, agentName, patchInput }),
     unsetAgentSettings: (agentName, keys) =>
       unsetAgentSettings({ agentConfig: agent, agentName, keys }),
-    loadProfileSettings: (profileRef) => {
-      const p = profileMgr.getProfile(profileRef)
-      if (!p) return null
-      return loadProfileYaml({ fs: fsImpl, profilePath: p.path })
-    },
-    mergeProfileSettings: (profileRef, patchInput) =>
-      mergeProfileSettings({
-        fs: fsImpl,
-        profileMgr,
-        profileRef,
-        patchInput,
-      }),
+    loadProfileSettings,
+    mergeProfileSettings: mergeProfile,
     unsetProfileSettings: (profileRef, keys) =>
       unsetProfileSettings({ fs: fsImpl, profileMgr, profileRef, keys }),
     getTemplateSearchDirs: settings.getTemplateSearchDirs,

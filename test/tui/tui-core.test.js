@@ -870,6 +870,14 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
       stdin.emit('data', '\t')
       await new Promise((r) => setImmediate(r))
       stdin.emit('data', 'alice@example.com')
+      // Tab to Start Date -> should be pre-filled with YYYY-MM-DD HH:MM
+      stdin.emit('data', '\t')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'emailForm_startDate')
+      assert.match(
+        tui.app.ctx.elementById('emailForm_startDate').value,
+        /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+      )
       // Tab 5 times: allowSend -> imapHost -> imapPort -> imapUser -> imapPass
       for (let i = 0; i < 5; i++) {
         stdin.emit('data', '\t')
@@ -1288,11 +1296,30 @@ describe('page tui v2 hierarchical UX, outward Esc stack, agents modal, and edit
         VAULT_KEY: { env: 'MY_SECRET' },
       })
 
-      // Esc exits Group Editor back to Groups list while staying in Ring 2 ('main')
+      // Jump back to top row (field:name) and rename Senior SDE -> Staff Engineers
+      for (let k = addEnvIdx; k > 0; k--) stdin.emit('data', 'k')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setImmediate(r))
+      assert.equal(tui.app.ctx.focusedId, 'grpInlineInput')
+      // Clear 'Senior SDE' (10 chars) and type 'Staff Engineers'
+      stdin.emit('data', '\x7f'.repeat(10))
+      stdin.emit('data', 'Staff Engineers')
+      stdin.emit('data', '\r')
+      await new Promise((r) => setTimeout(r, 40))
+      assert.equal(loader.groupStore.loadGroup('senior-sde'), null)
+      assert.equal(
+        loader.groupStore.loadGroup('staff-engineers')?.data?.name,
+        'Staff Engineers',
+      )
+      assert.deepEqual(loader.agent.load('alpha').groups, ['staff-engineers'])
+
+      // Esc exits Group Editor back to Groups list while staying in Ring 2 ('main'), showing new name
       stdin.emit('data', '\x1b')
       await new Promise((r) => setTimeout(r, 20))
       assert.equal(tui.state.focusRing, 'main')
       assert.equal(tui.state.activeItemId, 'groups')
+      const listRow = tui.app.ctx.elementById('grp-list-0')
+      assert.match(listRow?.inner?.[0]?.text || '', /Staff Engineers/)
     } finally {
       await tui.stop()
       fs.rmSync(tmp, { recursive: true, force: true })

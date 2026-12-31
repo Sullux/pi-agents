@@ -584,4 +584,112 @@ describe('skills/email (events-daemon hosted, triage plugin, drafts, coms.db)', 
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('grandfathers emails received prior to account startDate without triggering triage or inbox events', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-email-start-'))
+    const startMs = Date.UTC(2026, 5, 15, 12, 0, 0)
+    const emailCfgPath = path.join(tmp, 'email-config.yaml')
+    fs.writeFileSync(
+      emailCfgPath,
+      [
+        'accounts:',
+        '  - id: work',
+        '    emailAddress: charles@sullux.com',
+        `    startDate: ${startMs}`,
+      ].join('\n'),
+      'utf8',
+    )
+
+    const { loadEmailConfig } = require('../../skills/email/lib/config')
+    const loadedCfg = loadEmailConfig({ configPath: emailCfgPath })
+    assert.equal(loadedCfg.accounts[0].startDate, startMs)
+
+    const { createDaemon } = require('@sullux/event-engine-daemon')
+    const apiPlugin = require('@sullux/event-engine-api-plugin')
+    const communicationsPlugin = require('@sullux/event-engine-communications-plugin')
+    const { emailPluginFactory } = require('@sullux/event-engine-email-plugin')
+    const {
+      createTriagePlugin,
+    } = require('../../skills/email/lib/triagePlugin')
+    const {
+      createEventsClient,
+    } = require('../../skills/email/lib/eventsBridge')
+    const { EmailStore } = require('../../skills/email/lib/store')
+
+    const socketPath = path.join(tmp, 'events.sock')
+    const dbPath = path.join(tmp, 'events.db')
+    const daemon = createDaemon({
+      nodeId: 'test-start-date',
+      storage: { db: dbPath },
+      plugins: [
+        {
+          name: '@sullux/event-engine-api-plugin',
+          module: apiPlugin({ socketPath }),
+          config: {},
+        },
+        {
+          name: communicationsPlugin.name,
+          module: communicationsPlugin,
+          config: {},
+        },
+        {
+          name: '@sullux/event-engine-email-plugin',
+          module: emailPluginFactory({ config: { accounts: [] } }),
+          config: {},
+        },
+        {
+          name: '@sullux/page-email-triage-plugin',
+          module: createTriagePlugin({ configPath: emailCfgPath }),
+          config: {},
+        },
+      ],
+    })
+    await daemon.start()
+    const client = createEventsClient({ endpoint: `unix://${socketPath}` })
+    const store = EmailStore({ dbPath, eventsClient: client })
+
+    try {
+      await store.ingestEmail({
+        account: 'charles@sullux.com',
+        rawMsg: {
+          messageId: '<old-1@unknown.com>',
+          from: 'Old Sender <old@unknown.com>',
+          subject: 'Historical archive mail',
+          text: 'Arrived years before startDate.',
+          receivedAt: startMs - 86400000,
+          uid: 1,
+        },
+      })
+      await store.ingestEmail({
+        account: 'charles@sullux.com',
+        rawMsg: {
+          messageId: '<new-1@unknown.com>',
+          from: 'New Sender <new@unknown.com>',
+          subject: 'Fresh mail after setup',
+          text: 'Arrived after startDate.',
+          receivedAt: startMs + 60000,
+          uid: 2,
+        },
+      })
+
+      const evRes = await client.query({ limit: 50 })
+      const evs = evRes.events || []
+      const triageNeeded = evs.filter((e) => e.type === 'email.triage.needed')
+      const allowedEvs = evs.filter((e) => e.type === 'email.allowed')
+      assert.equal(triageNeeded.length, 1)
+      assert.equal(triageNeeded[0].payload.subject, 'Fresh mail after setup')
+      assert.equal(allowedEvs.length, 0)
+
+      // Grandfathered email is still indexed & readable via search/read
+      const hits = store.search({ query: 'Historical', limit: 10 })
+      assert.equal(hits.length, 1)
+      assert.equal(hits[0].trustStatus, 'allowed')
+      const fullHit = store.get(hits[0].id)
+      assert.equal(fullHit.decidedBy, 'startDate')
+    } finally {
+      store.close()
+      await daemon.stop()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

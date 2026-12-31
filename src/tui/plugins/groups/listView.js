@@ -1,4 +1,5 @@
 const { INPUT_CARET, THEME } = require('../../theme')
+const { toSlug } = require('../../../slug')
 
 const renderGroupForm = ({ groupForm, onChange, onSubmit }) => {
   if (!groupForm) return []
@@ -201,6 +202,11 @@ const renderGroupsList = ({
                     const iIdx = items.indexOf(item)
                     const sel = iIdx === idx
                     const g = item.group
+                    const displayName = g.name || g.slug
+                    const label =
+                      toSlug(displayName) !== g.slug
+                        ? `${displayName} (${g.slug})`
+                        : displayName
                     const box = scope.agent
                       ? item.member
                         ? '[x] '
@@ -228,14 +234,14 @@ const renderGroupsList = ({
                       inner: [
                         {
                           type: 'text',
-                          text: `${sel ? '▸ ' : '  '}${box}${g.slug}`,
+                          text: `${sel ? '▸ ' : '  '}${box}${label}`,
                           fg: sel
                             ? THEME.accent
                             : item.member
                               ? THEME.green
                               : THEME.fg,
                           bold: sel,
-                          width: 28,
+                          width: 30,
                         },
                         {
                           type: 'text',

@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+const realDir = path.dirname(fs.realpathSync(__filename))
+require(path.resolve(realDir, '../scripts/timer.js'))

@@ -99,6 +99,11 @@ const GroupsBuiltinPlugin =
         host.redraw()
         return
       }
+      if (store.loadGroup?.(rawName)) {
+        groupForm.error = `Group '${rawName}' already exists.`
+        host.redraw()
+        return
+      }
       const saved = store.saveGroup(rawName, {
         name: rawName,
         resources: [],
@@ -226,12 +231,15 @@ const GroupsBuiltinPlugin =
             inlineEdit.fieldState,
           )
         } else {
-          await mut.setScalar(
+          const res = await mut.setScalar(
             editingGroupSlug,
             inlineEdit.key,
             inlineEdit.fieldState.value,
             { kind: inlineEdit.kind },
           )
+          if (inlineEdit.key === 'name' && res?.slug) {
+            editingGroupSlug = res.slug
+          }
         }
         inlineEdit = null
         host.exitEditMode?.()

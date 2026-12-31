@@ -21,9 +21,24 @@ const GroupEditorMutations = ({
     host.redraw?.()
   }
 
-  const setScalar = (slug, key, rawValue, { kind = 'text' } = {}) => {
+  const setScalar = async (slug, key, rawValue, { kind = 'text' } = {}) => {
     const trimmed = String(rawValue ?? '').trim()
-    return savePatch(
+    if (key === 'name') {
+      if (!trimmed) throw new Error('Group name is required.')
+      if (loader?.renameGroup) {
+        const res = loader.renameGroup(slug, trimmed)
+        await syncAll()
+        host.notify?.(
+          res.renamed
+            ? `Renamed group '${res.oldSlug}' -> '${res.slug}'`
+            : `Updated name on '${res.slug}'`,
+          'ok',
+        )
+        host.redraw?.()
+        return res
+      }
+    }
+    await savePatch(
       slug,
       (next) => {
         if (key.startsWith('compaction.')) {
@@ -55,6 +70,7 @@ const GroupEditorMutations = ({
       },
       `Updated ${key} on '${slug}'`,
     )
+    return { slug }
   }
 
   const toggleArrayEntry = (slug, listKey, value) =>

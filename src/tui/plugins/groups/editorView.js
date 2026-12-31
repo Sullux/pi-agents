@@ -379,7 +379,10 @@ const renderGroupEditor = ({
         inner: [
           {
             type: 'text',
-            text: ` ⊞ Group: ${group.slug}`,
+            text:
+              group.data?.name && group.data.name !== group.slug
+                ? ` ⊞ Group: ${group.data.name} (${group.slug})`
+                : ` ⊞ Group: ${group.slug}`,
             fg: THEME.magenta,
             bold: true,
             width: 'fill',

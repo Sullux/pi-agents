@@ -1,6 +1,7 @@
 const {
   deriveInteractionId,
 } = require('@sullux/event-engine-email-plugin/lib/bridge')
+const { loadEmailConfig } = require('./config')
 const { normalizeMessage } = require('./normalize')
 const { deriveEmailId } = require('./schema')
 
@@ -75,7 +76,29 @@ const isAllowlistedAddress = (rawDb, emailAddress = '') => {
   )
 }
 
-const createTriagePlugin = ({ now = Date.now } = {}) => {
+const createTriagePlugin = ({
+  now = Date.now,
+  getAccountStartDate = null,
+  configPath = null,
+  env = process.env,
+} = {}) => {
+  const lookupAccountStartDate = (accountRef) => {
+    if (typeof getAccountStartDate === 'function') {
+      return getAccountStartDate(accountRef)
+    }
+    try {
+      const cfg = loadEmailConfig({ configPath, env })
+      const match = (cfg.accounts || []).find(
+        (a) =>
+          a.id === accountRef ||
+          a.name === accountRef ||
+          a.emailAddress === accountRef,
+      )
+      return match?.startDate ?? null
+    } catch {
+      return null
+    }
+  }
   const definitions = [
     {
       type: 'email.triage.recorded',
@@ -362,6 +385,15 @@ const createTriagePlugin = ({ now = Date.now } = {}) => {
           : null
 
         const backfill = Boolean(p.backfill)
+        const rawStartDate =
+          p.startDate !== undefined
+            ? Number(p.startDate)
+            : lookupAccountStartDate(account)
+        const isBeforeStartDate =
+          typeof rawStartDate === 'number' &&
+          Number.isFinite(rawStartDate) &&
+          norm.receivedAt < rawStartDate
+
         const flagsStr = JSON.stringify(norm.flags || [])
         const shouldUpdateRecord =
           !existing ||
@@ -394,9 +426,21 @@ const createTriagePlugin = ({ now = Date.now } = {}) => {
               bodyRaw: norm.bodyRaw,
               flags: norm.flags,
               receivedAt: norm.receivedAt,
-              trustStatus: existing?.trust_status || 'pending',
+              trustStatus:
+                existing?.trust_status ||
+                (isBeforeStartDate ? 'allowed' : 'pending'),
+              ...(isBeforeStartDate && !existing
+                ? {
+                    decidedBy: 'startDate',
+                    decidedAt: evt.timestamp || now(),
+                  }
+                : {}),
             },
           })
+        }
+
+        if (isBeforeStartDate) {
+          return
         }
 
         if (
