@@ -79,5 +79,11 @@ describe('ContextManager', () => {
     assert.equal(mgr.getActive('Alpha').slug, 'github-sullux-page')
     assert.equal(mgr.getActive('Alpha').name, 'GitHub: Sullux/page')
     assert.equal(mgr.use('Alpha', 'missing').ok, false)
+
+    // Default workspace directory is created automatically when cwd is omitted
+    const tg = mgr.create('Alpha', 'Telegram')
+    assert.equal(tg.ok, true)
+    assert.equal(tg.context.cwd, path.join(root, 'Alpha', 'workspace'))
+    assert.ok(fs.existsSync(tg.context.cwd))
   })
 })

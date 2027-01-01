@@ -21,11 +21,55 @@ const stripInjectedMemoryBlocks = (text = '') =>
     .replace(/\[Reseeded Core Memory\][\s\S]*?\[\/Reseeded Core Memory\]/g, '')
     .trim()
 
+const TRANSPORT_TAG_RE = /^\[([A-Z][A-Z0-9_-]*)(?:\s+[^\]]*|:\s*[^\]]*)\]$/
+const HEADER_KV_RE = /^[A-Za-z][A-Za-z0-9_.-]*:\s*/
+
+const parseTransportEnvelope = (text = '') => {
+  const clean = stripInjectedMemoryBlocks(text)
+  if (!clean) return { channel: '', body: '' }
+
+  const lines = clean.split(/\r?\n/)
+  const firstMatch = lines[0]?.trim().match(TRANSPORT_TAG_RE)
+  if (!firstMatch) return { channel: '', body: clean }
+
+  const blankIdx = lines.findIndex((line, idx) => idx > 0 && line.trim() === '')
+  if (blankIdx === -1) {
+    return { channel: firstMatch[1].toLowerCase(), body: clean }
+  }
+
+  const headerLines = lines.slice(1, blankIdx)
+  const validHeader = headerLines.every(
+    (line) => HEADER_KV_RE.test(line) || /^\s+-\s+/.test(line),
+  )
+  if (!validHeader) {
+    return { channel: '', body: clean }
+  }
+
+  let body = lines
+    .slice(blankIdx + 1)
+    .join('\n')
+    .replace(/\n---\nRoom Etiquette:[\s\S]*$/, '')
+    .trim()
+
+  if (!body) {
+    return { channel: firstMatch[1].toLowerCase(), body: clean }
+  }
+
+  return {
+    channel: firstMatch[1].toLowerCase(),
+    body,
+  }
+}
+
 const GENERIC_CONTEXT_TOKENS = new Set([
   'workspace',
   'default',
   'github',
   'email',
+  'telegram',
+  'rooms',
+  'events',
+  'timer',
   'agent',
   'sullux',
 ])
@@ -97,8 +141,8 @@ const buildCompositeQuery = ({
   cwd = '',
   recentFiles = [],
 } = {}) => {
-  const cleanPrompt = stripInjectedMemoryBlocks(prompt)
-  const promptTokens = extractMeaningfulTokens(cleanPrompt)
+  const { body } = parseTransportEnvelope(prompt)
+  const promptTokens = extractMeaningfulTokens(body)
   if (promptTokens.length < 2 && recentFiles.length === 0) {
     return ''
   }
@@ -136,6 +180,41 @@ const buildCompositeQuery = ({
   }
 
   return ordered.join(' ')
+}
+
+const selectImplicitHits = (
+  rawHits = [],
+  { injectedIds = new Set(), maxInjectHits = 4, maxEpisodes = 1 } = {},
+) => {
+  const fresh = rawHits.filter((hit) => !injectedIds.has(hit.id))
+  if (fresh.length <= maxInjectHits && maxEpisodes >= maxInjectHits) {
+    return fresh.slice(0, maxInjectHits)
+  }
+
+  const picked = []
+  const deferredEpisodes = []
+  let episodeCount = 0
+
+  for (const hit of fresh) {
+    if (picked.length >= maxInjectHits) break
+    if (hit.kind === 'episode') {
+      if (episodeCount < maxEpisodes) {
+        picked.push(hit)
+        episodeCount += 1
+      } else {
+        deferredEpisodes.push(hit)
+      }
+    } else {
+      picked.push(hit)
+    }
+  }
+
+  for (const ep of deferredEpisodes) {
+    if (picked.length >= maxInjectHits) break
+    picked.push(ep)
+  }
+
+  return picked
 }
 
 const formatMemoryBullet = (hit) => {
@@ -307,10 +386,9 @@ const MemoryBridge = ({
     })
     if (!query) return null
 
-    const excludeSessionSince =
-      sessionId && lastCompactionAt > 0
-        ? { sessionId, sinceMs: lastCompactionAt }
-        : undefined
+    const excludeSessionSince = sessionId
+      ? { sessionId, sinceMs: lastCompactionAt }
+      : undefined
 
     const rawHits = store.search(query, {
       preferContext: contextName,
@@ -318,12 +396,15 @@ const MemoryBridge = ({
       minScore: minImplicitScore,
       excludeSessionSince,
       snippetChars: 220,
-      limit: maxInjectHits * 2,
+      limit: Math.max(maxInjectHits * 3, 12),
     })
 
-    const freshHits = rawHits
-      .filter((hit) => !injectedIds.has(hit.id))
-      .slice(0, maxInjectHits)
+    const maxEpisodes = maxInjectHits >= 6 ? 2 : 1
+    const freshHits = selectImplicitHits(rawHits, {
+      injectedIds,
+      maxInjectHits,
+      maxEpisodes,
+    })
 
     const { content, selected } = formatRecallBlock(freshHits, {
       maxChars: maxInjectTokens * 4,
@@ -446,7 +527,8 @@ const MemoryBridge = ({
       await store.touch(hit.id, 'attended-in-turn')
     }
 
-    const cleanPrompt = condenseText(run.prompt, 300)
+    const { channel, body: promptBody } = parseTransportEnvelope(run.prompt)
+    const cleanPrompt = condenseText(promptBody, 300)
     const cleanOutcome = condenseText(run.lastAssistantText, 500)
     const isTrivial =
       aborted ||
@@ -464,8 +546,9 @@ const MemoryBridge = ({
 
     const fileBases = [...run.filesTouched].map((f) => path.basename(f))
     const toolList = [...run.toolsUsed]
+    const promptPrefix = channel ? `Prompt (${channel})` : 'Prompt'
     const bodyLines = [
-      `Prompt: ${cleanPrompt}`,
+      `${promptPrefix}: ${cleanPrompt}`,
       ...(cleanOutcome ? [`Outcome: ${cleanOutcome}`] : []),
       ...(toolList.length || fileBases.length
         ? [
@@ -476,7 +559,7 @@ const MemoryBridge = ({
 
     const tags = [
       ...new Set(
-        [...toolList, ...fileBases.slice(0, 4)]
+        [...toolList, ...fileBases.slice(0, 4), ...(channel ? [channel] : [])]
           .map((t) => String(t).trim().toLowerCase())
           .filter(Boolean),
       ),
@@ -549,7 +632,14 @@ const MemoryBridge = ({
     }
 
     compactionEpoch += 1
-    lastCompactionAt = Number(timestamp || 0) || now()
+    const parsedTs =
+      typeof timestamp === 'number'
+        ? timestamp
+        : Number.isFinite(Number(timestamp)) && String(timestamp).trim() !== ''
+          ? Number(timestamp)
+          : Date.parse(String(timestamp || ''))
+    lastCompactionAt =
+      Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : now()
     injectedIds.clear()
     hintedErrorIds.clear()
 
@@ -615,7 +705,9 @@ module.exports = {
   MIDRUN_CONTINUATION_PREFIX,
   resolveMemoryBridgeDbPath,
   stripInjectedMemoryBlocks,
+  parseTransportEnvelope,
   buildCompositeQuery,
+  selectImplicitHits,
   formatRecallBlock,
   detectAttendedHits,
   MemoryBridge,

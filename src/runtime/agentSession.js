@@ -362,7 +362,27 @@ const startAgentSession = async ({
   spawnImpl = spawn,
   detachedStarter = spawnDetachedSupervisor,
   fs = defaultFs,
+  fsPromises = fs?.promises || defaultFs.promises,
 } = {}) => {
+  const baseAgentDir =
+    home ||
+    (sessionsDir ? path.join(sessionsDir, '..') : null) ||
+    (agentsRoot && agent ? path.join(agentsRoot, agent) : null)
+  const defaultWorkspace = baseAgentDir
+    ? path.resolve(baseAgentDir, 'workspace')
+    : null
+  if (context?.cwd) {
+    const resolvedCwd = path.resolve(context.cwd)
+    if (
+      defaultWorkspace &&
+      resolvedCwd === defaultWorkspace &&
+      fsPromises?.mkdir
+    ) {
+      await fsPromises.mkdir(resolvedCwd, { recursive: true })
+    } else if (fs.existsSync && !fs.existsSync(resolvedCwd)) {
+      throw new Error(`Working directory does not exist: ${resolvedCwd}`)
+    }
+  }
   const socketPath = resolveControlSocketPath({ agentsRoot, agent, env })
   const args = buildPiArgs({
     context,

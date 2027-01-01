@@ -1,6 +1,13 @@
 const defaultFs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
+const {
+  deriveBotChannelId,
+} = require('@sullux/event-engine-telegram-plugin/lib/ids')
+const {
+  DEFAULT_REPLAY_LOOKBACK_MS,
+  findUnreadInteractions,
+} = require('./readAck')
 const { dispatchInboundToAgent } = require('./routing')
 const { RoomTelegramBridge } = require('./roomBridge')
 
@@ -41,6 +48,9 @@ const runBridgeForeground = async ({
   dispatchStreamImpl,
   typingIntervalMs = 4000,
   from = 'now',
+  replayOnStart = true,
+  replayLookbackMs = DEFAULT_REPLAY_LOOKBACK_MS,
+  now = Date.now,
   fs = defaultFs,
   stdout = () => {},
   stderr = () => {},
@@ -85,56 +95,77 @@ const runBridgeForeground = async ({
     ],
   }
 
+  const handleIncomingEvent = async (evt) => {
+    if (!evt || !evt.id || seenEventIds.has(evt.id)) return
+    seenEventIds.add(evt.id)
+    if (seenEventIds.size > 2000) {
+      const first = seenEventIds.values().next().value
+      seenEventIds.delete(first)
+    }
+    const rbRes = await roomBridge.handleEvent(evt)
+    if (rbRes?.handled) {
+      stdout(`${JSON.stringify(rbRes)}\n`)
+      if (
+        evt.type !== 'coms.interaction.emitted' ||
+        rbRes.forwardedToRoom ||
+        rbRes.duplicate
+      ) {
+        return
+      }
+    }
+    if (
+      evt.type !== 'coms.interaction.emitted' &&
+      evt.type !== 'telegram.callback.received'
+    ) {
+      return
+    }
+    const convId = evt.payload?.conversationId || 'default'
+    enqueueForConversation(convId, async () => {
+      const result = await dispatchInboundToAgent({
+        event: evt,
+        config,
+        store,
+        eventsClient,
+        pageBin,
+        execImpl,
+        dispatchStreamImpl,
+        typingIntervalMs,
+        filesDir: config.filesDir || conn.filesDir,
+      })
+      if (result?.handled) {
+        stdout(`${JSON.stringify(result)}\n`)
+      }
+    })
+  }
+
   const sub = eventsClient.subscribe({
     id: 'telegram-bridge',
     predicate,
     from,
-    onEvent: async (evt) => {
-      if (!evt || !evt.id || seenEventIds.has(evt.id)) return
-      seenEventIds.add(evt.id)
-      if (seenEventIds.size > 2000) {
-        const first = seenEventIds.values().next().value
-        seenEventIds.delete(first)
-      }
-      const rbRes = await roomBridge.handleEvent(evt)
-      if (rbRes?.handled) {
-        stdout(`${JSON.stringify(rbRes)}\n`)
-        if (
-          evt.type !== 'coms.interaction.emitted' ||
-          rbRes.forwardedToRoom ||
-          rbRes.duplicate
-        ) {
-          return
-        }
-      }
-      if (
-        evt.type !== 'coms.interaction.emitted' &&
-        evt.type !== 'telegram.callback.received'
-      ) {
-        return
-      }
-      const convId = evt.payload?.conversationId || 'default'
-      enqueueForConversation(convId, async () => {
-        const result = await dispatchInboundToAgent({
-          event: evt,
-          config,
-          store,
-          eventsClient,
-          pageBin,
-          execImpl,
-          dispatchStreamImpl,
-          typingIntervalMs,
-          filesDir: config.filesDir || conn.filesDir,
-        })
-        if (result?.handled) {
-          stdout(`${JSON.stringify(result)}\n`)
-        }
-      })
-    },
+    onEvent: handleIncomingEvent,
     onError: (err) => {
       stderr(`[telegram bridge] SSE warning: ${err.message}\n`)
     },
   })
+
+  if (replayOnStart && from === 'now') {
+    const targetChannelIds = (config.bots || [])
+      .filter((b) => b.role !== 'manager' && b.agent)
+      .map((b) => deriveBotChannelId(b.id))
+    try {
+      const missed = await findUnreadInteractions({
+        eventsClient,
+        targetChannelIds,
+        lookbackMs: replayLookbackMs,
+        now,
+      })
+      for (const evt of missed) {
+        await handleIncomingEvent(evt)
+      }
+    } catch (err) {
+      stderr(`[telegram bridge] replay warning: ${err.message}\n`)
+    }
+  }
 
   const stop = async () => {
     sub.close()

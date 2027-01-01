@@ -845,4 +845,176 @@ describe('skills/telegram (bot control plane, forum topics, typing heartbeat, me
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('emits coms.conversation.read only upon .jsonl persistence and replays unread 24h events on startup', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-tg-ack-'))
+    try {
+      const {
+        deriveBotChannelId,
+      } = require('@sullux/event-engine-telegram-plugin/lib/ids')
+      const {
+        dispatchInboundToAgent,
+      } = require('../../skills/telegram/lib/routing')
+      const {
+        runBridgeForeground,
+      } = require('../../skills/telegram/lib/bridgeRunner')
+      const { TelegramStore } = require('../../skills/telegram/lib/store')
+
+      const botId = 'unit-test-dummy-bot'
+      const botChannelId = deriveBotChannelId(botId)
+      const config = {
+        telegramHome: tmp,
+        bridgePidPath: path.join(tmp, 'bridge.pid'),
+        bridgeLogPath: path.join(tmp, 'bridge.log'),
+        filesDir: path.join(tmp, 'files'),
+        bots: [
+          {
+            id: botId,
+            agent: 'unit-test-dummy-agent',
+            token: 'tok',
+            role: 'agent',
+            topicMode: 'off',
+            autoCreateContexts: false,
+            autoReply: false,
+            allowedUserIds: [111],
+          },
+        ],
+      }
+
+      const emitted = []
+      const fakeEventsClient = {
+        emit: async (ev) => {
+          emitted.push(ev)
+          return { id: `ev_${emitted.length}`, status: 'accepted' }
+        },
+      }
+      const fakeStore = {
+        getBindingByConversation: () => null,
+        getTopicByConversation: () => null,
+        hasOutboundDispatchSince: () => false,
+      }
+
+      const mkInbound = (id, ts) => ({
+        id: `evt_${id}`,
+        timestamp: ts,
+        type: 'coms.interaction.emitted',
+        payload: {
+          id,
+          conversationId: 'conv-1',
+          channelId: 'user-chan-1',
+          recipients: [{ channelId: botChannelId, role: 'to' }],
+          providerUniqueId: `tg:${botId}:111:${id}`,
+          content: [{ type: 'text/markdown', value: `msg ${id}` }],
+        },
+      })
+
+      // 1. Crash after dispatched (before persisted) -> NO coms.conversation.read emitted
+      const crashRes = await dispatchInboundToAgent({
+        event: mkInbound('int-1', 1_000_000),
+        config,
+        store: fakeStore,
+        eventsClient: fakeEventsClient,
+        dispatchStreamImpl: async ({ onEventLine }) => {
+          onEventLine({ event: 'dispatched' })
+          return { exitCode: 254, stdout: '', stderr: 'spawn pi ENOENT' }
+        },
+        typingIntervalMs: 0,
+      })
+      assert.equal(crashRes.ok, false)
+      assert.equal(crashRes.readAcked, false)
+      assert.equal(
+        emitted.some((e) => e.type === 'coms.conversation.read'),
+        false,
+      )
+
+      // 2. Persisted event fires -> coms.conversation.read emitted immediately
+      const okRes = await dispatchInboundToAgent({
+        event: mkInbound('int-1', 1_000_000),
+        config,
+        store: fakeStore,
+        eventsClient: fakeEventsClient,
+        dispatchStreamImpl: async ({ onEventLine }) => {
+          onEventLine({ event: 'dispatched' })
+          onEventLine({ event: 'persisted' })
+          return { exitCode: 0, stdout: JSON.stringify({ ok: true }) }
+        },
+        typingIntervalMs: 0,
+      })
+      assert.equal(okRes.ok, true)
+      assert.equal(okRes.readAcked, true)
+      const readEvt = emitted.find((e) => e.type === 'coms.conversation.read')
+      assert.deepEqual(readEvt.payload, {
+        conversationId: 'conv-1',
+        channelId: botChannelId,
+        latestSeenInteractionId: 'int-1',
+      })
+
+      // 3. Startup replay catches unread within 24h, skips already-read & >24h old
+      const nowMs = 2_000_000_000
+      const oldTs = nowMs - 25 * 60 * 60 * 1000
+      const recent1 = mkInbound('int-read', nowMs - 5000)
+      const recent2 = mkInbound('int-unread', nowMs - 2000)
+      const tooOld = mkInbound('int-old', oldTs)
+
+      const replayedPrompts = []
+      const replayReads = []
+      const replayClient = {
+        query: async ({ type, predicate }) => {
+          if (type === 'coms.interaction.emitted') {
+            const gte = predicate?.['.timestamp']?.gte ?? 0
+            const all = [tooOld, recent1, recent2].filter(
+              (e) => e.timestamp >= gte,
+            )
+            return { events: all, nextCursor: all.at(-1)?.id || '' }
+          }
+          if (type === 'coms.conversation.read') {
+            return {
+              events: [
+                {
+                  id: 'evt_read_1',
+                  timestamp: nowMs - 4000,
+                  type: 'coms.conversation.read',
+                  payload: {
+                    conversationId: 'conv-1',
+                    channelId: botChannelId,
+                    latestSeenInteractionId: 'int-read',
+                  },
+                },
+              ],
+              nextCursor: 'evt_read_1',
+            }
+          }
+          return { events: [], nextCursor: '' }
+        },
+        emit: async (ev) => {
+          if (ev.type === 'coms.conversation.read') replayReads.push(ev.payload)
+          return { id: 'ev_ack', status: 'accepted' }
+        },
+        subscribe: () => ({ close: () => {} }),
+      }
+
+      const runner = await runBridgeForeground({
+        config,
+        conn: { filesDir: path.join(tmp, 'files') },
+        eventsClient: replayClient,
+        store: TelegramStore({ dbPath: ':memory:' }),
+        now: () => nowMs,
+        dispatchStreamImpl: async ({ args, onEventLine }) => {
+          replayedPrompts.push(args.at(-1))
+          onEventLine({ event: 'persisted' })
+          return { exitCode: 0, stdout: JSON.stringify({ ok: true }) }
+        },
+        typingIntervalMs: 0,
+      })
+      await new Promise((r) => setTimeout(r, 30))
+      await runner.stop()
+
+      assert.equal(replayedPrompts.length, 1)
+      assert.ok(replayedPrompts[0].includes('msg int-unread'))
+      assert.equal(replayReads.length, 1)
+      assert.equal(replayReads[0].latestSeenInteractionId, 'int-unread')
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

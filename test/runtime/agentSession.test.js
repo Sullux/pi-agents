@@ -8,6 +8,7 @@ const {
   resolveAgentContext,
   buildPiArgs,
   resolveChildEnv,
+  startAgentSession,
 } = require('../../src/runtime/agentSession')
 
 describe('agentSession (persistent Pi launcher)', () => {
@@ -140,6 +141,55 @@ describe('agentSession (persistent Pi launcher)', () => {
       const { execFileSync } = require('node:child_process')
       const out = execFileSync(linkedBin, ['--help'], { encoding: 'utf8' })
       assert.match(out, /Usage: email <command>/)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('startAgentSession creates missing default workspace via async mkdir and rejects missing custom cwd', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'page-start-cwd-'))
+    try {
+      const home = path.join(tmp, 'alpha')
+      const sessionsDir = path.join(home, 'sessions')
+      const defaultWorkspace = path.join(home, 'workspace')
+      let launchedCfg = null
+
+      await startAgentSession({
+        agent: 'alpha',
+        home,
+        agentsRoot: tmp,
+        sessionsDir,
+        context: {
+          slug: 'telegram',
+          name: 'Telegram',
+          cwd: defaultWorkspace,
+          sessionId: 'sess-1',
+        },
+        detachedStarter: async ({ config }) => {
+          launchedCfg = config
+          return { ok: true }
+        },
+      })
+      assert.ok(fs.existsSync(defaultWorkspace))
+      assert.equal(launchedCfg.cwd, defaultWorkspace)
+
+      await assert.rejects(
+        () =>
+          startAgentSession({
+            agent: 'alpha',
+            home,
+            agentsRoot: tmp,
+            sessionsDir,
+            context: {
+              slug: 'custom',
+              name: 'Custom',
+              cwd: path.join(tmp, 'does-not-exist'),
+              sessionId: 'sess-2',
+            },
+            detachedStarter: async () => ({ ok: true }),
+          }),
+        /Working directory does not exist/,
+      )
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

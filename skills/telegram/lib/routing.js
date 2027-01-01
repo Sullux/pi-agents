@@ -6,6 +6,7 @@ const {
   deriveConversationId,
 } = require('@sullux/event-engine-telegram-plugin/lib/ids')
 const { toSlug } = require('./config')
+const { emitConversationRead } = require('./readAck')
 
 const defaultExecFile = (bin, args) =>
   new Promise((resolve) => {
@@ -453,6 +454,25 @@ const dispatchInboundToAgent = async ({
   const startedAt = now()
   let dispatchedAt = null
   let typingTimer = null
+  let readAcked = false
+
+  const ackPersistedRead = () => {
+    if (
+      readAcked ||
+      kind !== 'interaction' ||
+      !payload?.id ||
+      !conversationId
+    ) {
+      return
+    }
+    readAcked = true
+    emitConversationRead({
+      eventsClient,
+      conversationId,
+      channelId: deriveBotChannelId(bot.id),
+      interactionId: payload.id,
+    }).catch(() => {})
+  }
 
   const sendTyping = () => {
     eventsClient
@@ -506,6 +526,9 @@ const dispatchInboundToAgent = async ({
         if (evt && evt.event === 'dispatched') {
           startTypingHeartbeat()
         }
+        if (evt && evt.event === 'persisted') {
+          ackPersistedRead()
+        }
       },
     })
   } finally {
@@ -518,6 +541,7 @@ const dispatchInboundToAgent = async ({
       ok: false,
       agent: binding.agent,
       context: binding.context,
+      readAcked,
       error: res.stderr || res.stdout || `exit ${res.exitCode}`,
     }
   }
@@ -527,6 +551,9 @@ const dispatchInboundToAgent = async ({
     parsed = JSON.parse(String(res.stdout || '').trim())
   } catch {
     parsed = { ok: true, assistantText: String(res.stdout || '').trim() }
+  }
+  if (parsed?.persisted) {
+    ackPersistedRead()
   }
 
   const replyText = String(parsed?.assistantText || '').trim()
@@ -568,6 +595,7 @@ const dispatchInboundToAgent = async ({
     context: binding.context,
     conversationId,
     typingTriggered: dispatchedAt !== null,
+    readAcked,
     replied,
   }
 }

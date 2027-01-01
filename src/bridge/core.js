@@ -315,6 +315,35 @@ const BridgeCore = ({
     if (text) activeRun.assistantText = text
   }
 
+  const onUserMessagePersisted = ({
+    sessionFile = null,
+    entryId = null,
+  } = {}) => {
+    if (!activeRun) return false
+    activeRun.persisted = true
+    let notified = 0
+    for (const waiter of activeRun.waiters || []) {
+      if (
+        typeof waiter === 'object' &&
+        waiter?.notify &&
+        !waiter.persistedAcked
+      ) {
+        waiter.persistedAcked = true
+        notified++
+        try {
+          waiter.notify({
+            event: 'persisted',
+            id: activeRun.id || null,
+            op: activeRun.op,
+            ...(sessionFile ? { sessionFile } : {}),
+            ...(entryId ? { entryId } : {}),
+          })
+        } catch {}
+      }
+    }
+    return notified > 0
+  }
+
   const onAgentSettled = ({ aborted = false } = {}) => {
     if (midRunCompacting && aborted && !externalAbort) {
       return
@@ -326,6 +355,7 @@ const BridgeCore = ({
     externalAbort = false
     if (finished) {
       const result = buildTurnResult(finished, { aborted })
+      if (finished.persisted) result.persisted = true
       lastResult = { ...result, op: finished.op, settledAt: Date.now() }
       resolveWaiters(finished.waiters, result)
     }
@@ -601,6 +631,7 @@ const BridgeCore = ({
 
   return {
     onAgentStart,
+    onUserMessagePersisted,
     beginMidRunCompaction,
     endMidRunCompaction,
     onToolExecutionEnd,

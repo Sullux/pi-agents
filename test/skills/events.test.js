@@ -675,4 +675,101 @@ describe('skills/events (profile-scoped event bus daemon, SSE client, hooks, fed
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it('events router emits coms.conversation.read on persisted ack and replays unread 24h coms interactions on startup', async () => {
+    const { deriveAgentChannelId } = require('../../skills/events/lib/coms')
+    const { startHookStreams } = require('../../skills/events/lib/hooks')
+
+    const alphaChan = deriveAgentChannelId('unit-test-alpha')
+    const hook = {
+      id: 'agent-unit-test-alpha',
+      enabled: true,
+      type: 'coms.interaction.emitted',
+      recipientChannelId: alphaChan,
+      from: 'now',
+      handler: 'agent',
+      params: { agent: 'unit-test-alpha', mode: 'follow' },
+    }
+
+    const nowMs = 3_000_000_000
+    const mkMsg = (id, ts) => ({
+      id: `ev_${id}`,
+      timestamp: ts,
+      type: 'coms.interaction.emitted',
+      payload: {
+        id,
+        conversationId: 'conv-agent-1',
+        channelId: 'sender-chan',
+        recipients: [{ channelId: alphaChan, role: 'to' }],
+        content: [{ type: 'text/markdown', value: `Body ${id}` }],
+      },
+    })
+
+    const oldEv = mkMsg('old', nowMs - 25 * 60 * 60 * 1000)
+    const seenEv = mkMsg('seen', nowMs - 6000)
+    const missedEv = mkMsg('missed', nowMs - 2000)
+
+    const dispatchedArgs = []
+    const readAcks = []
+    const fakeClient = {
+      query: async ({ type, predicate }) => {
+        if (type === 'coms.interaction.emitted') {
+          const gte = predicate?.['.timestamp']?.gte ?? 0
+          const all = [oldEv, seenEv, missedEv].filter(
+            (e) => e.timestamp >= gte,
+          )
+          return { events: all, nextCursor: all.at(-1)?.id || '' }
+        }
+        if (type === 'coms.conversation.read') {
+          return {
+            events: [
+              {
+                id: 'ev_read_seen',
+                timestamp: nowMs - 5000,
+                type: 'coms.conversation.read',
+                payload: {
+                  conversationId: 'conv-agent-1',
+                  channelId: alphaChan,
+                  latestSeenInteractionId: 'seen',
+                },
+              },
+            ],
+            nextCursor: 'ev_read_seen',
+          }
+        }
+        return { events: [], nextCursor: '' }
+      },
+      emit: async (ev) => {
+        if (ev.type === 'coms.conversation.read') readAcks.push(ev.payload)
+        return { id: 'ack_1', status: 'accepted' }
+      },
+      subscribe: () => ({ close: () => {} }),
+    }
+
+    const streams = startHookStreams({
+      hooks: [hook],
+      client: fakeClient,
+      includeBuiltins: false,
+      now: () => nowMs,
+      dispatchStreamImpl: async ({ args, onEventLine }) => {
+        dispatchedArgs.push(args)
+        onEventLine({ event: 'dispatched' })
+        onEventLine({ event: 'persisted' })
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' }
+      },
+    })
+
+    await new Promise((r) => setTimeout(r, 40))
+    streams.close()
+
+    assert.equal(dispatchedArgs.length, 1)
+    assert.ok(dispatchedArgs[0].includes('--stream-events'))
+    assert.ok(dispatchedArgs[0].some((a) => a.includes('Body missed')))
+    assert.equal(readAcks.length, 1)
+    assert.deepEqual(readAcks[0], {
+      conversationId: 'conv-agent-1',
+      channelId: alphaChan,
+      latestSeenInteractionId: 'missed',
+    })
+  })
 })

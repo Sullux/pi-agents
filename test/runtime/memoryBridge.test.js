@@ -8,6 +8,9 @@ const {
   MemoryBridge,
   resolveMemoryBridgeDbPath,
   stripInjectedMemoryBlocks,
+  parseTransportEnvelope,
+  buildCompositeQuery,
+  selectImplicitHits,
 } = require('../../src/runtime/memoryBridge')
 const { SettingsResolver } = require('../../src/config/settings')
 const { SystemConfig } = require('../../src/config/system')
@@ -272,6 +275,170 @@ Build Memory v2
       assert.ok(types.includes('memory.recorded'))
       assert.ok(types.includes('memory.episode.captured'))
       assert.ok(types.includes('memory.distilled'))
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('excludes uncompacted current-session turns, strips transport headers while preserving channel provenance, and caps episode slots', async () => {
+    let clock = 5_000_000
+    const store = MemoryStore({ dbPath: ':memory:', now: () => clock })
+    const bridge = MemoryBridge({
+      store,
+      now: () => clock,
+      minImplicitScore: 0.1,
+      maxInjectHits: 4,
+    })
+
+    try {
+      // Unrelated memory that mentions "telegram" and "bot" should NOT hijack Telegram prompts
+      await store.record({
+        key: 'comm.channels',
+        kind: 'fact',
+        tags: ['telegram', 'bot'],
+        content: 'Telegram bot gateway runs via @OH1_Alpha_bot',
+        sessionId: 'sess-old',
+      })
+
+      // Durable facts relevant to actual user message body
+      await store.record({
+        key: 'deploy.script',
+        kind: 'fact',
+        tags: ['deploy', 'fly'],
+        content: 'Run deploy.sh from repository root to push release',
+        sessionId: 'sess-old',
+      })
+      await store.record({
+        key: 'deploy.checks',
+        kind: 'decision',
+        tags: ['deploy', 'release'],
+        content: 'Always verify release tests before deploy push',
+        sessionId: 'sess-old',
+      })
+      await store.record({
+        key: 'deploy.env',
+        kind: 'preference',
+        tags: ['deploy', 'release'],
+        content: 'Use production release credentials for deploy push',
+        sessionId: 'sess-old',
+      })
+
+      // Two chatty episodes about deploy
+      await store.record({
+        kind: 'episode',
+        source: 'episode',
+        content: 'Prompt: deploy script discussion earlier today',
+        sessionId: 'sess-old',
+      })
+      await store.record({
+        kind: 'episode',
+        source: 'episode',
+        content: 'Prompt: another deploy script check',
+        sessionId: 'sess-old',
+      })
+
+      // Same-session turn BEFORE any compaction (lastCompactionAt === 0)
+      clock += 1000
+      await store.record({
+        kind: 'episode',
+        source: 'episode',
+        content: 'Prompt: Good morning Alpha deploy script test',
+        sessionId: 'sess-uncompacted',
+      })
+
+      bridge.onSessionStart({
+        sessionId: 'sess-uncompacted',
+        sessionName: 'telegram (Telegram)',
+        cwd: '/tmp/workspace',
+        branchEntries: [],
+      })
+
+      const tgPrompt = [
+        '[TELEGRAM MESSAGE]',
+        'bot: oh1-alpha-bot (@OH1_Alpha_bot)',
+        'conversationId: c96847228430d9cf1234567890abcdef1234567890abcdef1234567890abcdef',
+        'chatId: 9111040234',
+        'messageThreadId: 0',
+        'context: telegram (Telegram)',
+        'interactionId: tg-1234567890abcdef',
+        '',
+        'Where is the deploy script and how do I push a release?',
+      ].join('\n')
+
+      const parsed = parseTransportEnvelope(tgPrompt)
+      assert.equal(parsed.channel, 'telegram')
+      assert.equal(
+        parsed.body,
+        'Where is the deploy script and how do I push a release?',
+      )
+
+      const q = buildCompositeQuery({
+        prompt: tgPrompt,
+        contextName: 'telegram',
+        cwd: '/tmp/workspace',
+      })
+      assert.ok(!q.toLowerCase().includes('conversationid'))
+      assert.ok(!q.toLowerCase().includes('interactionid'))
+      assert.ok(q.toLowerCase().includes('deploy'))
+      assert.ok(q.toLowerCase().includes('release'))
+
+      const injection = bridge.onBeforeAgentStart({
+        prompt: tgPrompt,
+        messageType: 'user',
+      })
+      assert.ok(injection)
+      // Current uncompacted session episode is excluded
+      assert.ok(!injection.content.includes('Good morning Alpha'))
+      // Transport header did not falsely boost comm.channels
+      assert.ok(!injection.content.includes('comm.channels'))
+      // Durable facts surfaced and episodes capped to 1
+      assert.ok(injection.content.includes('deploy.script'))
+      assert.ok(injection.content.includes('deploy.checks'))
+      assert.ok(injection.content.includes('deploy.env'))
+      const episodeHits = injection.hits.filter((h) => h.kind === 'episode')
+      assert.ok(episodeHits.length <= 1)
+
+      // Settled episode preserves lightweight (telegram) provenance & tag without header bloat
+      bridge.onTurnEnd({
+        message: {
+          role: 'assistant',
+          content: 'You can run deploy.sh from the repository root.',
+        },
+      })
+      const settled = await bridge.onAgentSettled({
+        sessionId: 'sess-uncompacted',
+      })
+      assert.equal(settled.recorded, true)
+      const saved = store.get(settled.episodeId)
+      assert.ok(
+        saved.content.startsWith(
+          'Prompt (telegram): Where is the deploy script',
+        ),
+      )
+      assert.ok(!saved.content.includes('conversationId'))
+      assert.ok(saved.tags.includes('telegram'))
+
+      // ISO compaction timestamp parses cleanly
+      const isoTs = new Date(clock + 2000).toISOString()
+      const cmp = await bridge.onSessionCompact({
+        summary: '## Goal\nTest',
+        timestamp: isoTs,
+      })
+      assert.equal(cmp.lastCompactionAt, Date.parse(isoTs))
+
+      // Episode slot capping falls back to episodes when fewer durable hits exist
+      const onlyEps = selectImplicitHits(
+        [
+          { id: 'e1', kind: 'episode' },
+          { id: 'e2', kind: 'episode' },
+          { id: 'e3', kind: 'episode' },
+        ],
+        { maxInjectHits: 3, maxEpisodes: 1 },
+      )
+      assert.deepEqual(
+        onlyEps.map((h) => h.id),
+        ['e1', 'e2', 'e3'],
+      )
     } finally {
       await store.close()
     }

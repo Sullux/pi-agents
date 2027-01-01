@@ -7,6 +7,12 @@ const { EventsClient } = require('./client')
 const { isPidAlive } = require('./daemonManager')
 const { buildEventPredicate } = require('./predicate')
 const { discoverSkillManifests } = require('./manifests')
+const {
+  DEFAULT_REPLAY_LOOKBACK_MS,
+  defaultSpawnStream,
+  emitConversationRead,
+  findUnreadInteractions,
+} = require('./readAck')
 
 const defaultExecFile = (bin, args, opts = {}) =>
   new Promise((resolve) => {
@@ -250,6 +256,8 @@ const dispatchHookEvent = async ({
   event,
   manifests = null,
   execImpl = defaultExecFile,
+  dispatchStreamImpl = null,
+  eventsClient = null,
   pageBin = 'page',
   clientFactory = EventsClient,
   env = process.env,
@@ -280,9 +288,62 @@ const dispatchHookEvent = async ({
     const message = promptTpl
       ? interpolateEventTemplate(promptTpl, event)
       : formatEventEnvelope(event)
-    args.push(message)
-    const res = await execImpl(pageBin, args)
-    return { action: mode, agent, exitCode: res.exitCode }
+
+    const p = event?.payload || {}
+    const trackComsRead =
+      event?.type === 'coms.interaction.emitted' &&
+      Boolean(hook.recipientChannelId) &&
+      Boolean(p.conversationId) &&
+      Boolean(p.id) &&
+      (mode === 'follow' || mode === 'steer')
+
+    if (!trackComsRead) {
+      args.push(message)
+      const res = await execImpl(pageBin, args)
+      return { action: mode, agent, exitCode: res.exitCode }
+    }
+
+    const streamArgs = [
+      ...args,
+      message,
+      '--await',
+      '--stream-events',
+      '--json',
+    ]
+    let readAcked = false
+    const ackRead = () => {
+      if (readAcked || !eventsClient) return
+      readAcked = true
+      emitConversationRead({
+        eventsClient,
+        conversationId: p.conversationId,
+        channelId: hook.recipientChannelId,
+        interactionId: p.id,
+      }).catch(() => {})
+    }
+
+    let res
+    if (dispatchStreamImpl || execImpl === defaultExecFile) {
+      const streamFn = dispatchStreamImpl || defaultSpawnStream
+      res = await streamFn({
+        bin: pageBin,
+        args: streamArgs,
+        onEventLine: (evt) => {
+          if (evt && evt.event === 'persisted') ackRead()
+        },
+      })
+    } else {
+      res = await execImpl(pageBin, [...args, message])
+    }
+
+    if (res?.exitCode === 0) {
+      try {
+        const parsed = JSON.parse(String(res.stdout || '').trim())
+        if (parsed?.persisted) ackRead()
+      } catch {}
+    }
+
+    return { action: mode, agent, exitCode: res?.exitCode ?? 1, readAcked }
   }
 
   if (hook.handler && String(hook.handler).startsWith('skill:')) {
@@ -353,15 +414,67 @@ const startHookStreams = ({
   client,
   manifests = null,
   execImpl = defaultExecFile,
+  dispatchStreamImpl = null,
   pageBin = 'page',
   clientFactory = EventsClient,
   includeBuiltins = true,
+  replayOnStart = true,
+  replayLookbackMs = DEFAULT_REPLAY_LOOKBACK_MS,
+  now = Date.now,
   env = process.env,
   stdout = () => {},
   stderr = () => {},
 } = {}) => {
   const activeHooks = (hooks || []).filter((h) => h && h.enabled !== false)
   const resolvedManifests = manifests || discoverSkillManifests()
+  let closed = false
+  const seenByHook = new Map()
+  const queueByHook = new Map()
+
+  const enqueueHook = (hookId, fn) => {
+    const prev = queueByHook.get(hookId) || Promise.resolve()
+    const next = prev
+      .then(fn)
+      .catch((err) => {
+        stderr(
+          `[events router] hook "${hookId}" dispatch failed: ${err.message}\n`,
+        )
+      })
+      .finally(() => {
+        if (queueByHook.get(hookId) === next) queueByHook.delete(hookId)
+      })
+    queueByHook.set(hookId, next)
+    return next
+  }
+
+  const dispatchForHook = async (hook, evt) => {
+    if (closed || !evt?.id) return
+    let seen = seenByHook.get(hook.id)
+    if (!seen) {
+      seen = new Set()
+      seenByHook.set(hook.id, seen)
+    }
+    if (seen.has(evt.id)) return
+    seen.add(evt.id)
+    if (seen.size > 2000) {
+      seen.delete(seen.values().next().value)
+    }
+    await enqueueHook(hook.id, () =>
+      dispatchHookEvent({
+        hook,
+        event: evt,
+        manifests: resolvedManifests,
+        execImpl,
+        dispatchStreamImpl,
+        eventsClient: client,
+        pageBin,
+        clientFactory,
+        env,
+        stdout,
+      }),
+    )
+  }
+
   const handles = activeHooks.map((hook) => {
     const predicate = buildEventPredicate({
       type: hook.type || null,
@@ -372,24 +485,7 @@ const startHookStreams = ({
       id: hook.id,
       predicate,
       from: hook.from || 'now',
-      onEvent: async (evt) => {
-        try {
-          await dispatchHookEvent({
-            hook,
-            event: evt,
-            manifests: resolvedManifests,
-            execImpl,
-            pageBin,
-            clientFactory,
-            env,
-            stdout,
-          })
-        } catch (err) {
-          stderr(
-            `[events router] hook "${hook.id}" dispatch failed: ${err.message}\n`,
-          )
-        }
-      },
+      onEvent: (evt) => dispatchForHook(hook, evt),
       onError: (err) => {
         stderr(
           `[events router] hook "${hook.id}" stream error: ${err.message}\n`,
@@ -397,6 +493,36 @@ const startHookStreams = ({
       },
     })
   })
+
+  if (replayOnStart && client) {
+    const comsHooks = activeHooks.filter(
+      (h) =>
+        h.type === 'coms.interaction.emitted' &&
+        h.recipientChannelId &&
+        (h.from || 'now') === 'now',
+    )
+    if (comsHooks.length > 0) {
+      const targetChannelIds = comsHooks.map((h) => h.recipientChannelId)
+      findUnreadInteractions({
+        eventsClient: client,
+        targetChannelIds,
+        lookbackMs: replayLookbackMs,
+        now,
+      })
+        .then(async (missed) => {
+          for (const evt of missed) {
+            if (closed) break
+            for (const hook of comsHooks) {
+              if (closed) break
+              await dispatchForHook(hook, evt)
+            }
+          }
+        })
+        .catch((err) => {
+          stderr(`[events router] replay warning: ${err.message}\n`)
+        })
+    }
+  }
 
   if (includeBuiltins && client) {
     handles.push(
@@ -436,6 +562,7 @@ const startHookStreams = ({
 
   return {
     close: () => {
+      closed = true
       for (const h of handles) h.close()
     },
     count: activeHooks.length,

@@ -25,6 +25,7 @@ const runRpcSupervisor = async ({
   config,
   spawnImpl = spawn,
   fs = defaultFs,
+  fsPromises = fs?.promises || defaultFs.promises,
   sendIpc = (msg) => process.send && process.send(msg),
   exit = (code) => process.exit(code),
   trackerFactory = SessionTracker,
@@ -41,8 +42,19 @@ const runRpcSupervisor = async ({
     agentsRoot,
   } = config
 
-  if (logPath && fs.mkdirSync) {
-    fs.mkdirSync(path.dirname(logPath), { recursive: true })
+  if (logPath && fsPromises?.mkdir) {
+    await fsPromises.mkdir(path.dirname(logPath), { recursive: true })
+  }
+
+  const defaultWorkspace =
+    agentsRoot && agent ? path.resolve(agentsRoot, agent, 'workspace') : null
+  if (
+    cwd &&
+    defaultWorkspace &&
+    path.resolve(cwd) === defaultWorkspace &&
+    fsPromises?.mkdir
+  ) {
+    await fsPromises.mkdir(cwd, { recursive: true })
   }
 
   const logStream =
@@ -52,6 +64,20 @@ const runRpcSupervisor = async ({
 
   const writeLog = (chunk) => {
     if (logStream && !logStream.destroyed) logStream.write(chunk)
+  }
+
+  if (cwd && fs.existsSync && !fs.existsSync(cwd)) {
+    const errMsg = `Working directory does not exist: ${cwd}`
+    writeLog(`[page-supervisor] ${errMsg}\n`)
+    if (logStream && !logStream.destroyed) logStream.end()
+    sendIpc({ ok: false, error: errMsg })
+    exit(1)
+    return {
+      stop: () => {},
+      get exitCode() {
+        return 1
+      },
+    }
   }
 
   const tracker = trackerFactory({ fs, agentsRoot })

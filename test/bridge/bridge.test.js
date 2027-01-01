@@ -488,4 +488,57 @@ describe('BridgeServer + ControlClient over Unix domain socket', () => {
     ])
     assert.equal(core.handleStatus().queueDepth, 0)
   })
+
+  it('onUserMessagePersisted notifies each waiter once with persisted event and marks settled result persisted', () => {
+    const core = BridgeCore({
+      sendUserMessage: () => {},
+    })
+
+    const followEvents = []
+    let followRes = null
+    core.handleRequest(
+      { id: 'r1', op: 'follow', message: 'hello', await: true },
+      (r) => (followRes = r),
+      (e) => followEvents.push(e),
+    )
+
+    assert.equal(
+      core.onUserMessagePersisted({ sessionFile: '/tmp/s.jsonl' }),
+      true,
+    )
+    // Idempotent for same waiter
+    assert.equal(
+      core.onUserMessagePersisted({ sessionFile: '/tmp/s.jsonl' }),
+      false,
+    )
+    assert.deepEqual(
+      followEvents.map((e) => e.event),
+      ['dispatched', 'persisted'],
+    )
+    assert.equal(followEvents[1].sessionFile, '/tmp/s.jsonl')
+
+    // Mid-run steer waiter gets its own persisted event
+    const steerEvents = []
+    let steerRes = null
+    core.handleRequest(
+      { id: 'r2', op: 'steer', message: 'nudge', await: true },
+      (r) => (steerRes = r),
+      (e) => steerEvents.push(e),
+    )
+    assert.equal(
+      core.onUserMessagePersisted({ sessionFile: '/tmp/s.jsonl' }),
+      true,
+    )
+    assert.deepEqual(
+      steerEvents.map((e) => e.event),
+      ['persisted'],
+    )
+
+    core.onTurnEnd({
+      message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
+    })
+    core.onAgentSettled({ aborted: false })
+    assert.equal(followRes.persisted, true)
+    assert.equal(steerRes.persisted, true)
+  })
 })

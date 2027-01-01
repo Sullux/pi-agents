@@ -82,9 +82,11 @@ const ContextManager = ({
       return { ok: false, error: err.message }
     }
 
-    const resolvedCwd = path.resolve(
-      cwd || path.join(store.getAgentDir(agent), 'workspace'),
-    )
+    const defaultWorkspace = path.join(store.getAgentDir(agent), 'workspace')
+    const resolvedCwd = path.resolve(cwd || defaultWorkspace)
+    if (!cwd && fs.mkdirSync) {
+      fs.mkdirSync(resolvedCwd, { recursive: true })
+    }
     const id = sessionId || uuid()
     const ts = now()
     const sessionFile = store.ensureSessionFile({
@@ -230,9 +232,11 @@ const ContextManager = ({
     const active = state.active ? state.contexts[state.active] : null
     const targetSlug = active?.slug || 'default'
     const targetTitle = active?.title || active?.name || 'Default'
-    const resolvedCwd = path.resolve(
-      cwd || active?.cwd || path.join(store.getAgentDir(agent), 'workspace'),
-    )
+    const defaultWorkspace = path.join(store.getAgentDir(agent), 'workspace')
+    const resolvedCwd = path.resolve(cwd || active?.cwd || defaultWorkspace)
+    if (!cwd && !active?.cwd && fs.mkdirSync) {
+      fs.mkdirSync(resolvedCwd, { recursive: true })
+    }
     const id = uuid()
     const ts = now()
     const sessionFile = store.ensureSessionFile({

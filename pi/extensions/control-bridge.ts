@@ -102,9 +102,28 @@ export default function (pi: ExtensionAPI) {
     }
   })
 
+  const notifyIfUserPersisted = (ctx: any) => {
+    const active = currentCtx || ctx
+    const sessionFile = active?.sessionManager?.getSessionFile?.() || ''
+    const entries = active?.sessionManager?.getEntries?.() || []
+    const hasUserEntry = entries.some(
+      (e: any) => e?.type === 'message' && e?.message?.role === 'user',
+    )
+    if (hasUserEntry && (!sessionFile || fs.existsSync(sessionFile))) {
+      bridgeCore?.onUserMessagePersisted({ sessionFile: sessionFile || null })
+    }
+  }
+
   pi.on('agent_start', async (_event, ctx) => {
     currentCtx = ctx
     bridgeCore?.onAgentStart()
+  })
+
+  pi.on('message_end', async (event, ctx) => {
+    currentCtx = ctx
+    if ((event as any)?.message?.role === 'user') {
+      setImmediate(() => notifyIfUserPersisted(ctx))
+    }
   })
 
   pi.on('tool_execution_end', async (event, ctx) => {
@@ -114,6 +133,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on('turn_end', async (event, ctx) => {
     currentCtx = ctx
+    notifyIfUserPersisted(ctx)
     bridgeCore?.onTurnEnd({ message: event.message })
   })
 
